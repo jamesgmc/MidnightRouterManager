@@ -15,6 +15,10 @@ npm test
 npm start
 ```
 
+On Windows, you can also double-click `start.cmd` or run `.\start.cmd`
+in PowerShell. Keep the terminal open while using the dashboard.
+Press Ctrl+C to stop the server.
+
 Open [Midnight Router Manager](http://127.0.0.1:3020/) and enter the
 router's administrator password. No username or password file is needed.
 The server verifies the password against the router and keeps it in

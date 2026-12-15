@@ -99,7 +99,7 @@ function render() {
   $('rows').innerHTML = rows.map(d => {
     const name = esc(d.hostname || 'Unnamed device');
     const fixed = d.reservation?.enabled;
-    const ip = esc(fixed ? d.reservation.ip : d.ip || 'Set address');
+    const ip = esc(assignmentAddress(d) || 'Set address');
     const link = d.port?.name || d.connectionType;
     const scope = d.port?.devices > 1 ? 'Shared port ('+d.port.devices+')' : 'Port total';
     const current = fixed && d.ip && d.ip!==d.reservation.ip ? ' / Now '+esc(d.ip) : '';
@@ -183,6 +183,10 @@ async function change(path,body,message) {
   }
 }
 
+function assignmentAddress(d) {
+  return d.reservation?.enabled ? d.reservation.ip : d.ip || d.reservation?.ip;
+}
+
 $('rows').onclick = event => {
   const button=event.target.closest('[data-edit]');
   if (busy || !button) return;
@@ -193,7 +197,7 @@ $('rows').onclick = event => {
   $('target').textContent=[d.hostname,d.mac].filter(Boolean).join(' / ');
   $('valueLabel').textContent=rename?'Hostname':'Static IP address (DHCP reservation)';
   $('value').maxLength=rename?32:15;
-  $('value').value=(rename?d.hostname:d.reservation?.ip||d.ip)||'';
+  $('value').value=(rename?d.hostname:assignmentAddress(d))||'';
   $('dynamic').hidden=rename || !d.reservation;
   $('save').textContent=rename?'Save name':'Reserve IP';
   $('help').textContent=rename?'Use letters, numbers, spaces, dots, hyphens or underscores.':'DHCP changes take effect when the device renews its lease.';

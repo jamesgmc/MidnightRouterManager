@@ -51,6 +51,41 @@ test('writes require explicit configuration, authorization and validated input',
   assert.deepEqual(calls, []);
 });
 
+test('DHCP uses the pool subnet when the router reports an unspecified gateway', async t => {
+  const { api, rows, calls, post } = await setup(t, 'secret');
+  Object.assign(rows.DEV2_DHCPV4_SERVER_POOL[0], {
+    IPRouters: '0.0.0.0', minAddress: '192.168.1.100', maxAddress: '192.168.1.199',
+  });
+  const ip = '192.168.1.125';
+  assert.equal(await post('dhcp/reserve', { mac, ip }), 400);
+  api.routerHost = '192.168.1.1';
+  for (const invalid of [api.routerHost, '192.168.2.125', '0.0.0.5']) {
+    assert.equal(await post('dhcp/reserve', { mac, ip: invalid }), 400);
+  }
+  assert.deepEqual(calls, []);
+  assert.equal(await post('dhcp/reserve', { mac, ip }), 200);
+  assert.equal(calls[0][2].yiaddr, ip);
+});
+
+test('DHCP errors identify excluded addresses and show the actual subnet range', async t => {
+  const { api, rows, calls } = await setup(t, 'secret');
+  const reserve = require('../src/management')['/api/dhcp/reserve'];
+  Object.assign(rows.DEV2_DHCPV4_SERVER_POOL[0], {
+    IPRouters: '192.168.1.129, 192.168.1.130', subnetMask: '255.255.255.128',
+  });
+  for (const [last, reason] of [[128, 'network address'], [255, 'broadcast address'],
+    [127, 'outside the LAN subnet'], [129, 'belongs to the router'], [130, 'belongs to the router']]) {
+    await assert.rejects(reserve(api, { mac, ip: '192.168.1.' + last }), error =>
+      error.message.includes(reason) && (reason.includes('router') ||
+        error.message.includes('192.168.1.129 to 192.168.1.254')));
+  }
+  assert.deepEqual(calls, []);
+  const ip = '192.168.1.254';
+  Object.assign(rows.DEV2_HOST_ENTRY[0], { active: '1', IPAddress: ip });
+  await reserve(api, { mac, ip });
+  assert.equal(calls[0][2].yiaddr, ip);
+});
+
 test('DHCP and hostname changes use router-resolved identifiers', async t => {
   const { post, calls, rows } = await setup(t, 'secret');
   const ip = '192.168.1.30';

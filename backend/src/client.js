@@ -86,6 +86,7 @@ function createClient(uri, password, request = fetch) {
       }
       session ??= await login();
       return task({
+        routerHost: base.hostname,
         get: (oid, stack = root) => call(session, 'go', oid, { stack }),
         list: oid => call(session, 'gl', oid),
         children: (oid, pstack) => call(session, 'gs', oid, { pstack }),

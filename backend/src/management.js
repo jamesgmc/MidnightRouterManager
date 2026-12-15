@@ -8,18 +8,39 @@ function address(ip) {
   return ip.split('.').reduce((n, byte) => n * 256 + Number(byte), 0);
 }
 
+function dotted(n) {
+  return [24, 16, 8, 0].map(shift => (n >>> shift) & 255).join('.');
+}
+
 async function reserve(api, body) {
   const chaddr = mac(body.mac);
   const yiaddr = body.ip;
   const enable = flag(body.enabled === undefined ? true : body.enabled);
   check(typeof yiaddr === 'string' && isIPv4(yiaddr), 'Expected an IPv4 address');
   const pool = unique(await api.list('DEV2_DHCPV4_SERVER_POOL'), p => Number(p.X_TP_MainPool) === 1);
-  const gateway = pool.IPRouters.split(',')[0];
-  check(isIPv4(gateway) && isIPv4(pool.subnetMask), 'Unknown LAN subnet');
+  const routers = (pool.IPRouters || '').split(',').map(value => value.trim())
+    .filter(value => value && value !== '0.0.0.0');
+  // Some routers advertise 0.0.0.0 for the default gateway.
+  const anchor = routers[0] || pool.minAddress;
+  check(isIPv4(anchor) && anchor !== '0.0.0.0' && isIPv4(pool.subnetMask), 'Unknown LAN subnet');
   const mask = address(pool.subnetMask);
   const ip = address(yiaddr);
-  check((ip & mask) === (address(gateway) & mask) && (ip & ~mask) !== 0 && (ip | mask) !== -1
-    && !pool.IPRouters.split(',').includes(yiaddr), 'Expected a usable LAN address');
+  const network = (address(anchor) & mask) >>> 0;
+  const broadcast = (network | ~mask) >>> 0;
+  const hosts = broadcast - network;
+  check(mask !== 0 && (hosts & (hosts + 1)) === 0, 'Invalid LAN subnet mask');
+  check(hosts > 1, 'This LAN subnet has no usable DHCP addresses.');
+  if (!routers.length) {
+    check(isIPv4(api.routerHost) && ((address(api.routerHost) & mask) >>> 0) === network,
+      'Cannot verify the gateway. Set ROUTER_URI to the router’s LAN IPv4 address.');
+  }
+  check(yiaddr !== api.routerHost && !routers.includes(yiaddr),
+    'This address belongs to the router. Choose another address.');
+  const reason = ip === network ? 'This is the network address.'
+    : ip === broadcast ? 'This is the broadcast address.'
+    : 'This address is outside the LAN subnet.';
+  check(ip > network && ip < broadcast,
+    `${reason} Choose an unused address from ${dotted(network + 1)} to ${dotted(broadcast - 1)}, excluding the router.`);
   const entries = await api.list(reservation);
   const existing = entries.filter(row => row.chaddr.toUpperCase() === chaddr);
   check(!entries.some(row => row.yiaddr === yiaddr && !existing.includes(row)), 'IP already reserved');
