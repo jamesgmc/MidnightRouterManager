@@ -1,0 +1,11 @@
+{
+  "name": "midnight-router-manager",
+  "version": "1.0.0",
+  "private": true,
+  "engines": { "node": ">=22.9" },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env backend/src/index.js",
+    "dev": "node --env-file-if-exists=.env --watch backend/src/index.js",
+    "test": "node --test"
+  }
+}

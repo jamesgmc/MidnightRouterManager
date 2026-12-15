@@ -1,0 +1,188 @@
+# Midnight Router Manager
+
+A local dashboard and HTTP API for the TP-Link VX420-G2v. The browser
+interface lives in [frontend](frontend/). The router client, HTTP service
+and offline tests live in [backend](backend/). Neither requires a build
+step or package dependencies.
+
+## Run locally
+
+Use Node.js 22.9 or later. The default router address is
+`http://192.168.1.1`. Override `ROUTER_URI` in `.env` if needed.
+
+```sh
+npm test
+npm start
+```
+
+Open [Midnight Router Manager](http://127.0.0.1:3020/) and enter the
+router's administrator password. No username or password file is needed.
+The server verifies the password against the router and keeps it in
+memory for reconnects. An HttpOnly session cookie grants read and write
+access for up to eight hours. Signing out, restarting the service or
+signing in from a second browser ends the previous browser session.
+
+## Manage devices
+
+- Select a hostname to rename a device in the router host table.
+- Select the IP address to reserve it, enter a different address or choose
+  **Use dynamic IP**. Changes take effect on DHCP renewal. An address
+  configured manually on the device itself must be changed there.
+- Check **Block** to add a MAC rule. The **Blacklist** switch controls
+  enforcement for the entire list. Avoid blocking the device you are using.
+- Search by hostname, IP or MAC. The table refreshes every 30 seconds.
+  Router uptime appears beside the blacklist switch. The duration under
+  Online is the time since the device connected, when reported by the router.
+  Usage counters run independently. The manager stores no usage history.
+  Wi-Fi usage sums active association counters. Ethernet usage shows the
+  whole LAN port since its counters last reset, including earlier connections.
+  Each wired dashboard row uses `port.name`, `port.bytes` and `port.devices`
+  for the port label, total bytes and current device count. Shared ports
+  repeat the same total on each row. Count each port once. A dash means
+  the router did not supply a usable counter or mapping.
+- Open **Router info** for firmware, uptime, radio channels, port status,
+  WAN counters and DHCP details.
+
+For Docker, run `docker compose up --build`. Compose publishes port 3020
+on loopback. The standalone service also defaults to loopback and accepts
+`HOST` and `PORT` overrides. Keep the service on loopback. The sign-in
+form sends the router password to the local server over HTTP.
+
+## Script access
+
+All API routes require authentication. For optional unattended access,
+set both `ROUTER_PASSWORD` and a separate random `API_WRITE_TOKEN` in
+`.env` and restart the server. Send `Authorization: Bearer <token>` for
+both GET and POST. The token grants full access. Generate one with
+`node -p "require('node:crypto').randomBytes(32).toString('hex')"`.
+
+## GET routes
+
+A successful GET response includes `success: true` and
+the fields listed below. The service returns 404 for unknown paths, 405 for
+other methods and 502 when communication with the router fails.
+
+| Path | Result | Example use |
+| --- | --- | --- |
+| `/api/dashboard` | `devices`, `wanUp`, `blackListEnabled`, `routerUptimeSeconds` | Combined device view with optional per-device `connectedSeconds` |
+| `/api/device` | `device` | Check firmware and uptime after a restart |
+| `/api/getHosts` | `hosts`, `blackListEnabled` | Track online devices, IP addresses, leases and MAC rules |
+| `/api/blacklist` | `rules`, `blackListEnabled` | Inspect configured blocking rules and whether blacklist mode is active |
+| `/api/wifi/radios` | `radios` | Check bands, channels, widths and transmit power |
+| `/api/wifi/clients` | `clients` | Compare signal, noise, link rates, traffic and retransmissions |
+| `/api/hostPacketCounters` | `devices` | Read Wi-Fi packet totals by MAC |
+| `/api/ethernet` | `ports` | Track link state, duplex and error counters |
+| `/api/interfaces` | `interfaces` | Monitor IP interface status, uptime and traffic |
+| `/api/dhcp` | `pools`, `reservations` | Check address ranges and reserved IPs |
+| `/api/bandwidth` | `interfaces`, `devices`, `elapsedMs` | Sample bit rates for IP interfaces and active Wi-Fi associations |
+| `/api/presence` | `online`, `joined`, `left` | Detect changes since the previous request |
+| `/api/internet` | `wanUp`, `links` | Check whether an Internet WAN interface reports IPv4 or IPv6 up |
+| `/api/ipv4` | `addresses` | Inspect interface addresses and masks |
+| `/api/dsl` | `lines`, `channels` | Check sync, attenuation and noise margins |
+| `/api/wifi/associations` | `associations` | Read radio signal in dBm and retry counts |
+| `/api/wifi/alerts?threshold=-70` | `thresholdDbm`, `alerts` | List signals below the threshold, default -70 dBm |
+| `/api/parental` | `enabled`, `profiles` | View profile devices, schedules and pause state |
+
+Poll bandwidth and presence every few seconds. All callers in the same session share the last
+sample for each route in the running process. The first call establishes a
+baseline. Rates are null on first observation or counter reset. Sent and
+received directions follow the router's counters. Alerts are returned on
+request. WAN status alone cannot confirm external connectivity.
+
+The host table includes remembered devices. Wi-Fi associations are separate
+records and may include multiple entries per device. Use `isOnline` for host
+presence. `isBlackListed` reports a matching MAC rule even when enforcement
+is disabled. The firmware supplies many numbers as strings. Counters are
+cumulative and can reset. To estimate bits per second, subtract two byte
+readings for the same interface, multiply by eight and divide by elapsed
+seconds. Discard intervals where the counter decreases.
+
+## POST routes
+
+Send `Content-Type: application/json` with an authenticated request.
+The following PowerShell example assumes the token is in the shell environment.
+It changes the hostname of the specified device.
+
+```powershell
+$headers = @{ Authorization = "Bearer $env:API_WRITE_TOKEN" }
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3020/api/hosts/rename `
+  -Headers $headers -ContentType application/json `
+  -Body '{"mac":"02:00:00:00:00:01","hostname":"Desk"}'
+```
+
+| Path | Example JSON body |
+| --- | --- |
+| `/api/hosts/rename` | `{"mac":"02:00:00:00:00:01","hostname":"Desk"}` |
+| `/api/dhcp/reserve` | `{"mac":"02:00:00:00:00:01","ip":"192.168.1.30","enabled":true}` |
+| `/api/dhcp/remove` | `{"mac":"02:00:00:00:00:01"}` |
+| `/api/blacklist/device` | `{"mac":"02:00:00:00:00:01","blocked":true,"name":"Desk"}` |
+| `/api/blacklist/enabled` | `{"enabled":true}` |
+| `/api/parental/create` | `{"name":"Example","level":"teen"}` |
+| `/api/parental/device` | `{"name":"Example","mac":"02:00:00:00:00:01","assigned":true}` |
+| `/api/parental/pause` | `{"name":"Example","paused":true}` |
+| `/api/parental/schedule` | `{"name":"Example","period":"weekday","limitMinutes":120,"bedtime":[1320,360]}` |
+| `/api/parental/remove` | `{"name":"Example"}` |
+
+Reservation requests create or update by MAC and default to enabled.
+Use false to unblock, unassign or resume. Blacklist enforcement applies to
+all stored rules. Check the list first to avoid blocking your own access.
+An active allowlist prevents changing modes here.
+
+Profile levels are `child`, `preteen`, `teen` and `adult`. Schedules replace
+the time settings for `weekday` or `weekend`. Bedtime uses minutes from
+midnight in router local time. The example runs from 22:00 to 06:00.
+Send null for either limit or bedtime to disable that feature.
+
+POST returns 403 for a foreign origin, 401 for missing or invalid authentication, 400 for invalid input
+and 502 for router failures. Writes were tested with a simulator only.
+Multi-step operations such as profile creation can partially succeed.
+Check the router before retrying a failed request.
+
+## Router protocol
+
+These observations come from the router's own login page, `tpEncrypt.js`,
+`proxy.js` and live requests. The web interface uses TP-Link's encrypted
+JSON protocol and a TR-181-style Device:2 object model. Firmware changes
+can affect object names and response formats.
+
+1. POST to `/cgi/getGDPRParm` for the RSA public key and sequence.
+2. Send the password-only login to `/cgi_gdpr?9`. The JSON contains an
+   empty `UserName`, a Base64 password and the string action `"1"`.
+3. Read the session cookie, then GET the home page for the token.
+4. Use the cookie and `TokenID` for subsequent encrypted POSTs. The body
+   contains `sign` and `data` lines. The firmware uses AES-128-CBC for the
+   JSON and RSA for the session parameters, password digest and sequence.
+   See [the codec](backend/src/encryptedSession.js) for exact framing.
+
+The client serializes requests, checks the session with `/cgi/clearBusy`
+before reuse and logs out on normal shutdown. Signing in through the web
+interface can interrupt the session.
+
+| Method in the client | Operation | Example object |
+| --- | --- | --- |
+| `get` | `go` | `DEV2_DEV_INFO` |
+| `list` | `gl` | `DEV2_HOST_ENTRY` |
+| `children` | `gs` | `DEV2_FW_CHAIN_RULE` under a firewall chain |
+| Internal session calls | `cgi` | `/cgi/logout` |
+| `set`, `add`, `remove` | `so`, `ao`, `do` | `DEV2_DHCPV4_POOL_STATICADDR` |
+| `save` | `op` | `ACT_SAVE_CFG` |
+
+The router identifies instances with a comma-separated `stack`. Child
+queries pass the parent's stack as `pstack`. Match statistics to their
+associated records by stack within a snapshot. Array positions can differ.
+
+## Extending the API
+
+Add a named handler in [resources.js](backend/src/resources.js) and select the
+fields it should expose. The HTTP service only accepts registered routes.
+For example, this read returned DSL line information on the tested unit.
+
+```js
+const lines = await api.list('DEV2_DSL_LINE');
+return { lines: lines.map(({ linkStatus, downstreamNoiseMargin }) => ({
+  linkStatus, downstreamNoiseMargin,
+})) };
+```
+
+Tests run offline with a simulated router and disposable encryption keys.
+Use `npm run dev` to restart automatically when source files change.

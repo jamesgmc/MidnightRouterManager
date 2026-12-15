@@ -1,0 +1,9 @@
+services:
+  api:
+    build: .
+    ports:
+      - "127.0.0.1:3020:3020"
+    environment:
+      ROUTER_URI: ${ROUTER_URI:-http://192.168.1.1}
+      ROUTER_PASSWORD: ${ROUTER_PASSWORD:-}
+      API_WRITE_TOKEN: ${API_WRITE_TOKEN:-}

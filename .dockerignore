@@ -1,0 +1,8 @@
+*
+!package.json
+!backend/
+backend/test/
+!backend/src/
+!backend/src/**
+!frontend/
+!frontend/**

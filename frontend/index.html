@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Midnight Router Manager</title>
+<link rel="icon" href="/logo.svg">
+<link rel="stylesheet" href="/styles.css">
+<script src="/art.js" defer></script>
+<script src="/main.js" defer></script>
+</head>
+<body>
+<section id="login">
+  <canvas aria-hidden="true" id="sky"></canvas>
+  <form id="signin">
+    <div class="brand"><img src="/logo.svg" alt="">Midnight<span>Router Manager</span></div>
+    <h1>Sign in</h1>
+    <p>Enter your router password to manage your network.</p>
+    <label for="password">Router password</label>
+    <div class="field"><i data-icon="lock"></i><input id="password" type="password" placeholder="Enter password" required maxlength="256" autocomplete="current-password"><button type="button" id="reveal" aria-label="Show password"><i data-icon="eye"></i></button></div>
+    <div id="error" role="alert"></div>
+    <button id="submit" class="primary">Sign in <i data-icon="arrow"></i></button>
+    <small><i data-icon="shield"></i> Local router connection</small>
+  </form>
+</section>
+<div id="manager" hidden>
+  <header><div class="wrap bar">
+    <div class="brand"><img src="/logo.svg" alt="">Midnight<span>Router Manager</span></div>
+    <nav><button id="devices" class="selected"><i data-icon="devices"></i>Devices</button><button id="info"><i data-icon="info"></i>Router info</button></nav>
+    <button id="logout" title="Sign out"><i data-icon="exit"></i><span>Sign out</span></button>
+  </div></header>
+  <main class="wrap">
+    <div class="title"><div><h1 id="heading">Network devices</h1><p id="updated" aria-live="polite">Connecting to router...</p></div>
+      <div class="actions">
+        <span id="uptime" hidden></span>
+        <label id="master">Blacklist <input type="checkbox" role="switch" id="enabled" disabled></label>
+        <button id="refresh" title="Refresh" aria-label="Refresh"><i data-icon="refresh"></i></button>
+      </div>
+    </div>
+    <div id="notice" role="status" hidden></div>
+    <section id="list">
+      <div id="metrics"></div>
+      <div class="panel">
+        <div class="toolbar">
+          <div id="filters"><button class="selected" data-filter="all">All devices</button><button data-filter="online">Online</button><button data-filter="offline">Offline</button><button data-filter="blocked">Blacklisted</button></div>
+          <div class="field"><i data-icon="search"></i><input type="search" id="search" aria-label="Search devices" placeholder="Search name, IP or MAC"></div>
+        </div>
+        <div class="scroll"><table><thead><tr>
+          <th><button data-sort="hostname">Hostname</button></th>
+          <th><button data-sort="isOnline">Status</button></th>
+          <th><button data-sort="ip">IP address</button></th>
+          <th>MAC address</th><th>Connection</th>
+          <th><button data-sort="bytes">Data usage</button></th><th>Block</th>
+        </tr></thead><tbody id="rows"></tbody></table></div>
+        <footer><span id="count"></span><span>Sent + received since counters reset. Ethernet totals cover the whole port. Count shared ports once.</span></footer>
+      </div>
+    </section>
+    <section id="details" hidden></section>
+  </main>
+</div>
+<dialog id="editor">
+  <form id="editform">
+    <div class="title"><h2 id="editTitle"></h2><button id="cancel" type="button" aria-label="Cancel"><i data-icon="close"></i></button></div>
+    <p id="target"></p>
+    <label id="valueLabel" for="value"></label><input id="value" required>
+    <p id="help"></p>
+    <div id="editError" role="alert"></div>
+    <div class="buttons"><button id="dynamic" type="button">Use dynamic IP</button><button id="save" class="primary">Save changes</button></div>
+  </form>
+</dialog>
+</body></html>
