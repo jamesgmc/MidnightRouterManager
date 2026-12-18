@@ -2,8 +2,9 @@
 
 A local dashboard and HTTP API for the TP-Link VX420-G2v. The browser
 interface lives in [frontend](frontend/). The router client, HTTP service
-and offline tests live in [backend](backend/). Neither requires a build
-step or package dependencies.
+and offline tests live in [backend](backend/). The web app uses Node.js
+and runs without installing npm packages. The desktop build needs Electron
+and electron-builder at build time.
 
 ## Run locally
 
@@ -26,9 +27,38 @@ memory for reconnects. An HttpOnly session cookie grants read and write
 access for up to eight hours. Signing out, restarting the service or
 signing in from a second browser ends the previous browser session.
 
+Before signing in to the router's own interface, select **Pause updates**
+and wait for the dashboard to show **Updates paused**. The manager releases
+its router login and keeps your dashboard session open. Sign out of the
+router's interface before selecting **Resume updates**.
+
+## Desktop app
+
+Use Node.js 22.12 or later to develop or build the desktop app.
+
+```sh
+npm ci
+npm run desktop
+npm run desktop:build
+```
+
+Run the build on the target OS. It writes a portable Windows executable,
+a macOS DMG, or a Linux AppImage to `dist/` for the build machine's
+architecture. The package includes Electron, the frontend, and the backend.
+Users can launch it without installing Node.js or Docker.
+
+The desktop app opens the same sign-in page and starts its backend on an
+available loopback port. The computer running it must be able to reach the
+router. To override the default router address, set `ROUTER_URI` in the
+launch environment or in a `.env` file. During development, put the file in
+the repo root. For the Windows portable build, put it next to the executable.
+On macOS or Linux, put it in the app's data directory under
+`~/Library/Application Support/` or `$XDG_CONFIG_HOME` (default
+`~/.config`), respectively, in the `Midnight Router Manager` folder.
+
 ## Manage devices
 
-- Select a hostname to rename a device in the router host table.
+- Select a hostname to rename a device in the router.
 - Select the IP address to reserve it, enter a different address or choose
   **Use dynamic IP**. Changes take effect on DHCP renewal. An address
   configured manually on the device itself must be changed there.

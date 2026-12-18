@@ -2,10 +2,39 @@
   "name": "midnight-router-manager",
   "version": "1.0.0",
   "private": true,
-  "engines": { "node": ">=22.9" },
+  "description": "Local dashboard for the TP-Link VX420-G2v",
+  "productName": "Midnight Router Manager",
+  "main": "desktop/main.js",
+  "engines": {
+    "node": ">=22.9"
+  },
   "scripts": {
     "start": "node --env-file-if-exists=.env backend/src/index.js",
     "dev": "node --env-file-if-exists=.env --watch backend/src/index.js",
-    "test": "node --test"
+    "test": "node --test",
+    "desktop": "electron .",
+    "desktop:build": "electron-builder --publish never"
+  },
+  "build": {
+    "appId": "com.midnightroutermanager.desktop",
+    "files": [
+      "desktop/main.js",
+      "backend/src/**/*",
+      "frontend/**/*"
+    ],
+    "win": {
+      "target": "portable"
+    },
+    "mac": {
+      "target": "dmg"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Network"
+    }
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
   }
 }

@@ -41,12 +41,18 @@ nav{height:100%;gap:30px}
 nav button{height:100%;border-bottom:2px solid transparent;padding:2px 4px 0}
 nav .selected{color:var(--mint);border-color:currentColor}
 #logout{margin-left:auto;font-size:14px}
-main{padding:34px 0 56px}
+main{padding:16px 0 56px}
 .title,.toolbar,footer{justify-content:space-between;gap:16px}
-#updated{font-size:13px;margin-top:6px}
+.heading-row,.title-meta,#heading-performance,#heading-performance div{display:flex;align-items:baseline;flex-wrap:wrap}
+.heading-row{gap:4px 18px}
+.title-meta{gap:2px 14px;margin-top:4px;font-size:13px}
+#heading-performance{gap:4px 12px;margin:0;font-size:13px;color:var(--muted)}
+#heading-performance div{gap:5px}
+#heading-performance dd{margin:0;color:var(--mint);font-weight:650;font-variant-numeric:tabular-nums}
+#uptime{font-variant-numeric:tabular-nums}
 .actions{gap:18px}
-#uptime{font-size:14px;color:var(--mint);font-variant-numeric:tabular-nums;white-space:nowrap}
 #refresh,#cancel{width:37px;height:37px;border:1px solid #30425b;border-radius:9px;background:#122033;color:#c2d3e8}
+#pause{min-height:37px;padding:0 11px;border:1px solid #30425b;border-radius:9px;background:#122033;color:#c2d3e8;font-size:13px;white-space:nowrap}
 #master{display:flex;align-items:center;gap:12px;font-size:14px;font-weight:550}
 input[type=checkbox]{accent-color:var(--mint);height:18px;width:18px;margin:0;vertical-align:middle}
 #enabled{appearance:none;width:40px;height:23px;border-radius:30px;background:#43546c;padding:3px}
@@ -107,6 +113,10 @@ footer{padding:14px 22px;font-size:12px}
 #details article div{display:flex;justify-content:space-between;gap:22px;border-top:1px solid var(--line);padding:12px 0}
 #details b{font-weight:500;text-align:right;overflow-wrap:anywhere}
 #details span{color:var(--muted)}
+.wifi-edit{margin-top:12px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;color:var(--mint)}
+.wifi-band h3,.router-section h3{font-size:14px;margin:0 0 8px}
+.wifi-band + .wifi-band,.router-section{margin-top:20px}
+#wifiStatus:not([hidden]){display:flex;align-items:center;gap:9px;margin:14px 0}
 dialog{padding:28px;color:inherit}
 dialog::backdrop{background:#030814bc;backdrop-filter:blur(4px)}
 dialog p{font-size:14px;margin-top:10px}
@@ -134,12 +144,11 @@ dialog p{font-size:14px;margin-top:10px}
  .brand{font-size:20px}
  .brand span{font-size:14px}
  .brand img{width:30px}
- main{padding:22px 0}
+ main{padding:12px 0 22px}
  h1{font-size:23px}
  .title{flex-wrap:wrap}
  .actions{width:100%;justify-content:space-between}
  .actions{flex-wrap:wrap;gap:8px}
- #uptime{font-size:12px}
  #metrics,#details{grid-template-columns:1fr 1fr;margin:16px 0}
  .metric strong{font-size:20px}
  .metric span{font-size:12px}

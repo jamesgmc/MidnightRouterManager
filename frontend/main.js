@@ -30,6 +30,7 @@ const bytes = n => {
 };
 let data, filter='all', sort='isOnline', order=-1, page='devices', edit;
 let busy=false, loading=false, timer;
+let paused=false, switchingUpdates=false;
 
 async function request(path, body) {
   const response = await fetch(path, body === undefined ? {} : {
@@ -37,6 +38,7 @@ async function request(path, body) {
   });
   const result = await response.json();
   if (response.status === 401 && path.startsWith('/api/')) location.reload();
+  if (response.status === 409 && result.paused) updatePause(true);
   if (!response.ok) throw new Error(result.error || 'Request failed');
   return result;
 }
@@ -57,6 +59,18 @@ function kind(name) {
 }
 
 const usage = device => device.port?.bytes ?? device.bytes;
+function renderPerformance({routerUptimeSeconds, cpuLoadPercent, memoryUsedPercent}) {
+  const missing = '\u2014';
+  const formatPercent = value => value == null ? missing : value+'%';
+  const seconds = routerUptimeSeconds;
+  const clock = seconds == null ? missing : [Math.floor(seconds/3600)%24,Math.floor(seconds/60)%60,seconds%60]
+    .map(part=>String(part).padStart(2,'0')).join(':');
+  const days = Math.floor(seconds/86400);
+  $('uptime').textContent = 'System Up Time '+(days ? days+(days===1?' day ':' days ')+clock : clock);
+  $('cpu-load').textContent = formatPercent(cpuLoadPercent);
+  $('memory-used').textContent = formatPercent(memoryUsedPercent);
+  $('heading-performance').hidden = $('uptime').hidden = false;
+}
 
 function duration(seconds) {
   if (seconds == null || !Number.isFinite(+seconds)) return '\u2014';
@@ -70,10 +84,9 @@ function duration(seconds) {
 function render() {
   if (!data) return;
   const {devices,blackListEnabled,wanUp} = data;
-  $('uptime').hidden = page !== 'devices';
-  $('uptime').textContent = 'Router uptime '+duration(data.routerUptimeSeconds);
   $('enabled').checked = blackListEnabled;
-  $('enabled').disabled = busy;
+  const locked = busy || paused || switchingUpdates;
+  $('enabled').disabled = locked;
   const online = devices.filter(d => d.isOnline).length;
   const listed = devices.filter(d => d.isBlackListed).length;
   $('metrics').innerHTML = [
@@ -104,43 +117,93 @@ function render() {
     const scope = d.port?.devices > 1 ? 'Shared port ('+d.port.devices+')' : 'Port total';
     const current = fixed && d.ip && d.ip!==d.reservation.ip ? ' / Now '+esc(d.ip) : '';
     return `<tr data-id="${devices.indexOf(d)}">
-      <td>${icon(kind(d.hostname),'kind')}<button data-edit="hostname" title="${name}" ${d.canRename?'':'disabled'}><span>${name}</span>${d.canRename?icon('edit'):''}</button></td>
+      <td>${icon(kind(d.hostname),'kind')}<button data-edit="hostname" title="${name}" ${d.canRename && !locked?'':'disabled'}><span>${name}</span>${d.canRename?icon('edit'):''}</button></td>
       <td><span class="status ${d.isOnline?'online':''}">${d.isOnline?'Online':'Offline'}</span>${d.connectedSeconds != null ? '<small title="Time connected to the router">For '+duration(d.connectedSeconds)+'</small>' : ''}</td>
-      <td><button class="ip" data-edit="ip" aria-label="Edit IP for ${name}"><span>${ip} ${icon('edit')}</span><small class="${fixed?'fixed':''}">${fixed?'Reserved':d.lease==='Static'?'Static':'Dynamic'}${current}</small></button></td>
+      <td><button class="ip" data-edit="ip" aria-label="Edit IP for ${name}" ${locked?'disabled':''}><span>${ip} ${icon('edit')}</span><small class="${fixed?'fixed':''}">${fixed?'Reserved':d.lease==='Static'?'Static':'Dynamic'}${current}</small></button></td>
       <td class="mono">${esc(d.mac)}</td>
-      <td class="link">${!d.isOnline?'&mdash;':link==='Wi-Fi'?icon('wifi')+(d.signal?esc(d.signal)+' dBm':'Wi-Fi'):icon('ethernet')+esc(link||'Other')}</td>
+      <td class="link">${!d.isOnline?'&mdash;':link==='Wi-Fi'
+        ? icon('wifi')+esc(d.wifiBand?.replace('GHz',' GHz') || 'Wi-Fi')+(d.signal?'<small>'+esc(d.signal)+' dBm</small>':'')
+        : icon('ethernet')+esc(link||'Other')}</td>
       <td>${bytes(usage(d))}${d.port ? '<small>'+scope+'</small>' : ''}</td>
-      <td><input type="checkbox" aria-label="Block ${name}" title="${blackListEnabled?'Block device':'Edit list. Enforcement is off.'}" ${d.isBlackListed?'checked':''} ${busy?'disabled':''}></td>
+      <td><input type="checkbox" aria-label="Block ${name}" title="${blackListEnabled?'Block device':'Edit list. Enforcement is off.'}" ${d.isBlackListed?'checked':''} ${locked?'disabled':''}></td>
     </tr>`;
   }).join('') || '<tr><td class="empty" colspan="7">No matching devices</td></tr>';
 }
 
-async function info() {
-  const [{device:d},{radios},{ports},{pools},{interfaces}] = await Promise.all(
-    ['device','wifi/radios','ethernet','dhcp','interfaces'].map(path=>request('/api/'+path)));
-  function card(symbol,title,rows) {
-    return `<article><h2>${icon(symbol)}${esc(title)}</h2>${rows.map(([k,v])=>`<div><span>${esc(k)}</span><b>${esc(v||'-')}</b></div>`).join('')}</article>`;
+let wifiNetworks = [];
+async function info(id) {
+  const [{device:d},{radios},{pools},{interfaces},{networks,smartConnect},{connections}] = await Promise.all(
+    ['device','wifi/radios','dhcp','interfaces','wifi/networks','wan/status']
+      .map(path=>request('/api/'+path)));
+  if (id!==revision) return;
+  wifiNetworks = networks;
+  function renderRows(rows) {
+    return rows.map(([k,v])=>`<div><span>${esc(k)}</span><b>${esc(v||'-')}</b></div>`).join('');
   }
+  function card(symbol,title,rows,content='') {
+    return `<article><h2>${icon(symbol)}${esc(title)}</h2>${renderRows(rows)}${content}</article>`;
+  }
+  function editNetwork(type,index) {
+    const band = networks[index].band;
+    return `<button type="button" class="wifi-edit" data-wifi="${type}" data-index="${index}">Edit ${esc(band)} settings</button>`;
+  }
+  const smartConnectNote = '<p>Smart Connect manages both bands in the router interface.</p>';
+  function networkCard(type,title) {
+    const bands = networks.map(({band,[type]:network},index)=>{
+      const radio = type==='primary' && radios.find(row=>row.operatingFrequencyBand===band);
+      const rows = [['SSID',network.ssid],['Status',network.enabled?'Enabled':'Disabled']];
+      if (radio) rows.push(['Radio status',radio.status],['Channel',radio.channel],
+        ['Channel width',radio.currentOperatingChannelBandwidth]);
+      return `<section class="wifi-band"><h3>${esc(band)}</h3>
+        ${renderRows(rows)}
+        ${smartConnect?'':editNetwork(type,index)}
+      </section>`;
+    }).join('');
+    return bands ? card('wifi',title,[],bands+(smartConnect?smartConnectNote:'')) : '';
+  }
+  const trafficRows = interfaces.filter(r=>r.status==='Up' && r.X_TP_ServiceType==='Internet').flatMap(r=>[
+    [r.name,'Connected'],['Received',bytes(r.counters?.bytesReceived)],['Sent',bytes(r.counters?.bytesSent)]
+  ]).concat(pools.flatMap(p=>[['Gateway',p.IPRouters],['DHCP pool',p.minAddress+' - '+p.maxAddress]]));
+  const dnsRows = pools.length?pools.flatMap(pool=>[
+    ...(pools.length>1?[['DHCP pool',pool.minAddress+' – '+pool.maxAddress]]:[]),
+    ['Primary DNS',pool.primaryDns || 'Not set'],
+    ['Secondary DNS',pool.secondaryDns || 'Not set'],
+  ]):[['DHCP pools','None reported']];
   $('details').innerHTML = [
     card('info','Router', [['Model',d.modelName],['Hardware',d.hardwareVersion],['Firmware',d.softwareVersion],
-      ['Uptime',duration(d.upTime)]]),
-    card('wifi','Wireless radios',radios.map(r=>[r.operatingFrequencyBand,r.status+' / Channel '+r.channel+' / '+r.currentOperatingChannelBandwidth])),
-    card('ethernet','Ethernet ports',ports.map(p=>[
-      (p.X_TP_IfNameAlias || p.name)+' / '+p.status,
-      p.status==='Up' ? p.maxBitRate+' Mbps / '+p.duplexMode : 'Disconnected',
-    ])),
-    card('ethernet','Ethernet usage',ports.filter(p=>Number(p.upstream)===0).map(p=>[
-      p.X_TP_IfNameAlias || p.name,
-      'Sent '+bytes(p.counters?.bytesSent)+' / Received '+bytes(p.counters?.bytesReceived),
-    ])),
-    card('globe','Internet traffic',interfaces.filter(r=>r.status==='Up' && r.X_TP_ServiceType==='Internet').flatMap(r=>[
-      [r.name,'Connected'],['Received',bytes(r.counters?.bytesReceived)],['Sent',bytes(r.counters?.bytesSent)]
-    ]).concat(pools.flatMap(p=>[['Gateway',p.IPRouters],['DHCP pool',p.minAddress+' - '+p.maxAddress]]))),
+      ['Uptime',duration(d.upTime)]],
+      `<section class="router-section"><h3>Internet traffic</h3>${renderRows(trafficRows)}</section>
+       <section class="router-section"><h3>DHCP DNS settings</h3>${renderRows(dnsRows)}</section>`),
+    ...(connections.length?connections.map(wan=>card('globe','WAN connection',[
+      ['Interface name',wan.name],['MAC address',wan.mac],['IPv4 address',wan.ip],
+      ['Subnet mask',wan.subnetMask],['Default gateway',wan.gateway],
+      ['Primary DNS',wan.primaryDns],['Secondary DNS',wan.secondaryDns],
+      ['Connection type',wan.connectionType],['Status',wan.status],['Uptime',duration(wan.uptimeSeconds)],
+    ])):[card('globe','WAN connection',[['Status','No internet connection configured']])]),
+    networkCard('primary','Wi-Fi radios'),
+    networkCard('guest','Guest network'),
   ].join('');
+  updateWifiControls();
 }
 
 let revision=0;
+function updateWifiControls() {
+  for (const button of document.querySelectorAll('[data-wifi]')) button.disabled=paused || switchingUpdates || busy;
+}
+
+function updatePause(value) {
+  paused=value;
+  $('pause').textContent=paused?'Resume updates':'Pause updates';
+  $('pause').disabled=switchingUpdates || busy;
+  $('refresh').disabled=paused || switchingUpdates || loading;
+  if (switchingUpdates) $('updated').textContent=paused?'Resuming updates…':'Pausing updates…';
+  else if (paused) $('updated').textContent='Updates paused. Resume after signing out of the router.';
+  render();
+  updateWifiControls();
+}
+
 async function refresh() {
+  if (paused || switchingUpdates || busy) return;
   const id=++revision;
   loading=true;
   $('refresh').disabled=true;
@@ -149,22 +212,25 @@ async function refresh() {
       const result = await request('/api/dashboard');
       if (id!==revision) return;
       data=result;
+      renderPerformance(result);
       render();
-    } else await info();
-    if (id===revision) $('updated').textContent='Updated '+new Date().toLocaleTimeString()+' \u00b7 Refreshes every 30s';
+    } else await info(id);
+    if (id===revision && !paused && !switchingUpdates) $('updated').textContent='Updated '+new Date().toLocaleTimeString()+' \u00b7 Refreshes every 30s';
   } catch (e) {
     if (id===revision) notice(e.message,true);
   } finally {
     if (id===revision) {
       loading=false;
-      $('refresh').disabled=false;
+      $('refresh').disabled=paused || switchingUpdates;
     }
   }
 }
 
 async function change(path,body,message) {
-  if (busy) return;
+  if (busy || paused || switchingUpdates) return;
   busy=true;
+  updateWifiControls();
+  $('pause').disabled=true;
   ++revision;
   $('enabled').disabled=true;
   for (const input of document.querySelectorAll('#rows input,dialog button')) input.disabled=true;
@@ -177,6 +243,8 @@ async function change(path,body,message) {
     else notice(e.message,true);
   } finally {
     busy=false;
+    updateWifiControls();
+    $('pause').disabled=switchingUpdates;
     for (const button of document.querySelectorAll('dialog button')) button.disabled=false;
     render();
     await refresh();
@@ -189,10 +257,14 @@ function assignmentAddress(d) {
 
 $('rows').onclick = event => {
   const button=event.target.closest('[data-edit]');
-  if (busy || !button) return;
+  if (busy || paused || switchingUpdates || !button) return;
   const d=data.devices[button.closest('tr').dataset.id];
   const rename=button.dataset.edit==='hostname';
   edit={d,rename};
+  $('wifiStatus').hidden=true;
+  $('value').type='text';
+  $('value').removeAttribute('autocomplete');
+  $('value').required=true;
   $('editTitle').textContent=rename?'Edit hostname':'IP assignment';
   $('target').textContent=[d.hostname,d.mac].filter(Boolean).join(' / ');
   $('valueLabel').textContent=rename?'Hostname':'Static IP address (DHCP reservation)';
@@ -206,9 +278,44 @@ $('rows').onclick = event => {
   $('value').focus();
   $('value').select();
 };
+$('details').onclick=event=>{
+  const button=event.target.closest('[data-wifi]');
+  if (!button || busy || paused || switchingUpdates) return;
+  const network=button.dataset.wifi;
+  const {band,[network]:settings}=wifiNetworks[button.dataset.index];
+  edit={network,band,settings};
+  $('editTitle').textContent=(network==='guest'?'Guest Wi-Fi':'Wi-Fi')+' · '+band;
+  $('target').textContent=settings.ssid || '';
+  $('wifiStatus').hidden=false;
+  $('wifiEnabled').checked=settings.enabled;
+  $('valueLabel').textContent='New password (optional)';
+  $('value').type='password';
+  $('value').autocomplete='new-password';
+  $('value').required=false;
+  $('value').maxLength=63;
+  $('value').value='';
+  $('help').textContent='Leave the password blank to keep it. Changes may disconnect devices on this network.';
+  $('editError').textContent='';
+  $('dynamic').hidden=true;
+  $('save').textContent='Save Wi-Fi settings';
+  $('editor').showModal();
+};
+$('editor').addEventListener('close',()=>{
+  if ($('value').type==='password') $('value').value='';
+});
 $('cancel').onclick=()=>$('editor').close();
 $('editform').onsubmit=event=>{
   event.preventDefault();
+  if (edit.network) {
+    const {network,band,settings}=edit;
+    const enabled=$('wifiEnabled').checked;
+    const password=$('value').value;
+    if (enabled===settings.enabled && !password) return $('editor').close();
+    change('wifi/configure',{band,network,
+      ...(enabled!==settings.enabled && {enabled}),...(password && {password}),
+    },'Wi-Fi settings saved.');
+    return;
+  }
   const {d,rename}=edit;
   const value=$('value').value.trim();
   if (rename) change('hosts/rename',{mac:d.mac,hostname:value},'Hostname saved.');
@@ -240,16 +347,34 @@ for(const key of ['info','devices']) $(key).onclick=()=>{
   $('devices').classList.toggle('selected',key==='devices');
   $('heading').textContent=key==='info'?'Router info':'Network devices';
   $('list').hidden=$('master').hidden=key==='info';
-  $('uptime').hidden=key==='info' || !data;
+  $('heading-performance').hidden=$('uptime').hidden=key==='info' || !data;
   $('details').hidden=key==='devices';
   refresh();
 };
 $('refresh').onclick=refresh;
+$('pause').onclick=async()=>{
+  const wasPaused=paused;
+  switchingUpdates=true;
+  updatePause(paused);
+  let next=wasPaused;
+  try {
+    const result=await request(wasPaused?'/auth/resume':'/auth/pause',{});
+    next=result.paused;
+    if (result.warning) notice(result.warning,true);
+  } catch(e) {
+    notice(e.message,true);
+  } finally {
+    switchingUpdates=false;
+    updatePause(next);
+    if (!next) refresh();
+  }
+};
 
-function enter() {
+function enter(isPaused=false) {
   $('password').value='';
   $('login').hidden=true;
   $('manager').hidden=false;
+  updatePause(isPaused);
   refresh();
 }
 $('reveal').onclick=()=>{
@@ -279,7 +404,10 @@ $('logout').onclick=async()=>{
     location.reload();
   } catch(e) { notice(e.message,true); }
 };
-request('/auth/session').then(s=>{if(s.signedIn) enter();}).catch(e=>$('error').textContent=e.message);
+request('/auth/session').then(s=>{
+  if (s.signedIn) enter(s.paused);
+  if (s.warning) notice(s.warning,true);
+}).catch(e=>$('error').textContent=e.message);
 setInterval(()=>{
   if (!$('manager').hidden && !document.hidden && !$('editor').open && !busy && !loading) refresh();
 },30000);

@@ -1,5 +1,15 @@
+const { wiredClients, wirelessClients, activeClientNames } = require('./clientNames');
+
 function pick(row, fields) {
   return Object.fromEntries(fields.map(key => [key, row[key]]));
+}
+
+function dnsPair(value) {
+  const [primary, secondary] = (value || '').split(',').map(address => address.trim());
+  return {
+    primaryDns: primary && primary !== '0.0.0.0' ? primary : null,
+    secondaryDns: secondary && secondary !== '0.0.0.0' ? secondary : null,
+  };
 }
 
 async function withCounters(api, object, stats, fields) {
@@ -60,11 +70,25 @@ async function hosts(api, access) {
 }
 
 async function wifiClients(api) {
-  const clients = await withCounters(api, 'DEV2_WIFI_APDEV_ASSOCDEV', 'DEV2_WIFI_APDEV_STATS', [
+  const clients = await withCounters(api, wirelessClients, 'DEV2_WIFI_APDEV_STATS', [
     'MACAddress', 'X_TP_HostName', 'X_TP_IPAddress', 'active', 'operatingStandard',
     'signalStrength', 'noise', 'lastDataDownlinkRate', 'lastDataUplinkRate', 'associationTime',
   ]);
   return { clients };
+}
+
+async function wifiBands(api) {
+  const radios = await api.list('DEV2_WIFI_RADIO');
+  const ssids = await api.list('DEV2_WIFI_SSID');
+  const accessPoints = await api.list('DEV2_WIFI_AP');
+  const instance = row => row.stack?.split(',')[0];
+  const radioBands = new Map(radios.map(row => [instance(row), row.operatingFrequencyBand]));
+  const ssidBands = new Map(ssids.map(row => [
+    instance(row), radioBands.get(row.lowerLayers?.match(/^Device\.WiFi\.Radio\.(\d+)\.?$/)?.[1]),
+  ]));
+  return new Map(accessPoints.map(row => [
+    instance(row), ssidBands.get(row.SSIDReference?.match(/^Device\.WiFi\.SSID\.(\d+)\.?$/)?.[1]),
+  ]));
 }
 
 // The firmware repeats a port's counters for each wired MAC behind it.
@@ -86,8 +110,7 @@ async function attachEthernetUsage(api, devices) {
   }
 }
 
-async function attachConnectionTimes(api, devices, clients, associations) {
-  const wired = await api.list('DEV2_WIFI_APDEV_ETHASSOCDEV');
+async function attachConnectionTimes(api, devices, wired, clients, associations) {
   const { currentLocalTime } = await api.get('DEV2_TIME');
   const now = Date.parse(currentLocalTime);
   // Use the router clock for both ends. Radio records can predate a reconnect.
@@ -109,7 +132,9 @@ async function dashboard(api) {
   const { hosts: rows } = await hosts(api, access);
   const { reservations } = await module.exports['/api/dhcp'](api);
   const { clients } = await wifiClients(api);
+  const wired = await api.list(wiredClients);
   const { associations } = await module.exports['/api/wifi/associations'](api);
+  const bands = associations.length ? await wifiBands(api).catch(() => new Map()) : new Map();
   const devices = new Map();
   function device(mac) {
     const key = mac.toUpperCase();
@@ -141,22 +166,57 @@ async function dashboard(api) {
     if (!row.MACAddress) continue;
     const host = device(row.MACAddress);
     host.signal = row.signalStrength;
+    host.wifiBand = bands.get(row.stack?.split(',')[0]);
     host.connectionType = 'Wi-Fi';
     host.isOnline = true;
     if (host.bytes == null && row.counters) {
       host.bytes = Number(row.counters.bytesSent) + Number(row.counters.bytesReceived);
     }
   }
+  for (const [mac, { row }] of activeClientNames(wired, clients)) {
+    const host = devices.get(mac);
+    if (!host) continue;
+    host.hostname = row.X_TP_HostName || host.hostname;
+    host.canRename = true;
+  }
   await attachEthernetUsage(api, devices);
-  await attachConnectionTimes(api, devices, clients, associations);
+  await attachConnectionTimes(api, devices, wired, clients, associations);
   const { upTime } = await api.get('DEV2_DEV_INFO');
   const { wanUp } = await module.exports['/api/internet'](api);
+  const [processor, memory] = await Promise.allSettled(
+    ['DEV2_PROC_STATUS', 'DEV2_MEM_STATUS'].map(async oid => api.get(oid)),
+  );
+  const { CPUUsage } = processor.value || {};
+  const { total, free } = memory.value || {};
+  const cpuLoadPercent = /^\d+$/.test(CPUUsage) && Number(CPUUsage) <= 100 ? Number(CPUUsage) : null;
+  const memoryUsedPercent = /^\d+$/.test(total) && /^\d+$/.test(free)
+    && Number(total) > 0 && Number(free) <= Number(total)
+    ? Math.floor((Number(total) - Number(free)) / Number(total) * 100) : null;
   return { devices: [...devices.values()], wanUp, blackListEnabled: access.blackListEnabled,
-    routerUptimeSeconds: /^\d+$/.test(upTime) ? Number(upTime) : null };
+    routerUptimeSeconds: /^\d+$/.test(upTime) ? Number(upTime) : null,
+    cpuLoadPercent, memoryUsedPercent };
 }
 
 module.exports = {
   '/api/dashboard': dashboard,
+  '/api/wan/status': async api => ({
+    connections: (await api.list('DEV2_ADT_WAN'))
+      .filter(row => Number(row.enable) === 1 && row.serviceType === 'Internet')
+      .map(row => {
+        const ipv4Enabled = Number(row.connIPv4Enabled) === 1;
+        return {
+          name: row.name,
+          mac: row.MACAddr,
+          ip: ipv4Enabled ? row.connIPv4Address : null,
+          subnetMask: ipv4Enabled ? row.connIPv4SubnetMask : null,
+          gateway: ipv4Enabled ? row.connIPv4Gateway : null,
+          ...dnsPair(ipv4Enabled ? row.connIPv4DnsServer : ''),
+          connectionType: row.connType,
+          status: ipv4Enabled ? row.connStatusV4 : row.connStatusV6,
+          uptimeSeconds: ipv4Enabled ? row.X_TP_Uptime : row.X_TP_UptimeV6,
+        };
+      }),
+  }),
   '/api/internet': async api => {
     const links = (await api.list('DEV2_IP_INTF'))
       .filter(row => row.X_TP_ServiceType === 'Internet')
@@ -195,6 +255,14 @@ module.exports = {
       'currentOperatingChannelBandwidth', 'transmitPower',
     ])),
   }),
+  '/api/wifi/networks': async api => ({
+    smartConnect: Number((await api.get('DEV2_WIFI_BANDSTEERING')).enable) === 1,
+    networks: (await api.list('DEV2_ADT_WIFI_COMMON')).map(row => ({
+      band: row.band,
+      primary: { ssid: row.primarySSID, enabled: Number(row.primaryEnable) === 1 },
+      guest: { ssid: row.guestSSID, enabled: Number(row.guestEnable) === 1 },
+    })),
+  }),
   '/api/wifi/clients': wifiClients,
   '/api/hostPacketCounters': async api => {
     const { clients } = await wifiClients(api);
@@ -214,9 +282,10 @@ module.exports = {
       ['name', 'status', 'IPv4Enable', 'IPv6Enable', 'X_TP_ServiceType', 'X_TP_Uptime']),
   }),
   '/api/dhcp': async api => ({
-    pools: (await api.list('DEV2_DHCPV4_SERVER_POOL')).map(row => pick(row, [
-      'status', 'minAddress', 'maxAddress', 'subnetMask', 'IPRouters', 'leaseTime',
-    ])),
+    pools: (await api.list('DEV2_DHCPV4_SERVER_POOL')).map(row => ({
+      ...pick(row, ['status', 'minAddress', 'maxAddress', 'subnetMask', 'IPRouters', 'leaseTime']),
+      ...dnsPair(row.DNSServers),
+    })),
     reservations: (await api.list('DEV2_DHCPV4_POOL_STATICADDR')).map(row => ({
       mac: row.chaddr, ip: row.yiaddr, enabled: Number(row.enable) === 1,
     })),

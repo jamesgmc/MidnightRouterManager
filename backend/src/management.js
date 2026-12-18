@@ -1,8 +1,48 @@
 const { isIPv4 } = require('node:net');
 const { check, mac, label, flag, unique } = require('./validation');
+const { wiredClients, wirelessClients, activeClientNames } = require('./clientNames');
 
 const reservation = 'DEV2_DHCPV4_POOL_STATICADDR';
 const rule = 'DEV2_FW_CHAIN_RULE';
+const wifi = 'DEV2_ADT_WIFI_COMMON';
+
+async function configureWifi(api, { band, network, enabled, password }) {
+  check(['2.4GHz', '5GHz'].includes(band), 'Choose the 2.4 GHz or 5 GHz band');
+  check(['primary', 'guest'].includes(network), 'Choose the main or guest network');
+  const enable = enabled === undefined ? undefined : flag(enabled);
+  check(enable !== undefined || password !== undefined, 'Choose a setting to update');
+  if (password !== undefined) {
+    check(typeof password === 'string' && password.length >= 8 && password.length <= 63 &&
+      !/[^\x20-\x7e]/.test(password),
+      'Use 8 to 63 printable ASCII characters for the Wi-Fi password');
+  }
+  const steering = await api.get('DEV2_WIFI_BANDSTEERING');
+  check(Number(steering.enable) !== 1, 'Turn off Smart Connect in the router interface to edit each band separately.');
+  const match = row => row.band === band;
+  const row = unique(await api.list(wifi), match);
+  const enableField = network + 'Enable';
+  const modeField = network + 'ModeEnabled';
+  const fields = { stack: row.stack };
+  if (enable !== undefined && Number(row[enableField]) !== enable) fields[enableField] = enable;
+  if (password !== undefined) {
+    const mode = row[modeField];
+    check(mode === 'None' || /^WPA(?:-WPA2|2(?:-WPA3)?|3)?-Personal$/.test(mode),
+      'Password changes require an open or WPA-Personal network.');
+    if (mode === 'None') {
+      fields[modeField] = 'WPA2-Personal';
+      fields[network + 'WPAWPA2EncryptionMode'] = 'AES';
+    }
+    fields[network + 'PSK'] = password;
+  }
+  if (Object.keys(fields).length === 1) return;
+  await api.set(wifi, fields);
+  const updated = unique(await api.list(wifi), match);
+  if ((enable !== undefined && Number(updated[enableField]) !== enable) ||
+      (password !== undefined && updated[network + 'PSK'] !== password) ||
+      (fields[modeField] && updated[modeField] !== fields[modeField])) {
+    throw new Error('Router did not retain the Wi-Fi settings');
+  }
+}
 
 function address(ip) {
   return ip.split('.').reduce((n, byte) => n * 256 + Number(byte), 0);
@@ -72,6 +112,7 @@ async function blacklist(api, body) {
 }
 
 module.exports = {
+  '/api/wifi/configure': configureWifi,
   '/api/dhcp/reserve': reserve,
   '/api/dhcp/remove': async (api, body) => {
     const target = mac(body.mac);
@@ -81,8 +122,18 @@ module.exports = {
   '/api/hosts/rename': async (api, body) => {
     const target = mac(body.mac);
     const hostName = label(body.hostname);
-    const row = unique(await api.list('DEV2_HOST_ENTRY'), r => r.physAddress?.toUpperCase() === target);
-    await api.set('DEV2_HOST_ENTRY', { stack: row.stack, hostName });
+    const wired = await api.list(wiredClients);
+    const wireless = await api.list(wirelessClients);
+    const client = activeClientNames(wired, wireless).get(target);
+    const oid = client?.oid ?? 'DEV2_HOST_ENTRY';
+    const field = client ? 'X_TP_HostName' : 'hostName';
+    const macField = client ? 'MACAddress' : 'physAddress';
+    const matchesDevice = row => row[macField]?.toUpperCase() === target;
+    const row = client?.row ?? unique(await api.list(oid), matchesDevice);
+    if (row[field] === hostName) return;
+    await api.set(oid, { stack: row.stack, [field]: hostName });
+    const updated = (await api.list(oid)).find(record => record.stack === row.stack && matchesDevice(record));
+    if (updated?.[field] !== hostName) throw new Error('Router did not retain the hostname');
   },
   '/api/blacklist/device': blacklist,
   '/api/blacklist/enabled': async (api, body) => {

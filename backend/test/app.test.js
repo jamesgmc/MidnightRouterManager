@@ -49,3 +49,37 @@ test('counters match by stack even for reordered or missing records', async () =
     { mac: 'B', sentDataCount: '42', receivedDataCount: '9' },
   ]);
 });
+
+test('router info reports LAN DNS separately from WAN DNS and excludes connection credentials', async () => {
+  const records = {
+    DEV2_DHCPV4_SERVER_POOL: [{ DNSServers: '192.0.2.53,0.0.0.0' }],
+    DEV2_DHCPV4_POOL_STATICADDR: [],
+    DEV2_ADT_WIFI_COMMON: [
+      { band: '2.4GHz', primarySSID: 'Home', primaryEnable: '1', primaryPSK: 'private',
+        guestSSID: 'Guest', guestEnable: '0', guestPSK: 'private' },
+      { band: '5GHz', primarySSID: 'Home 5', primaryEnable: '0', guestSSID: 'Guest 5', guestEnable: '1' },
+    ],
+    DEV2_ADT_WAN: [
+      { enable: '0', serviceType: 'Internet' },
+      { enable: '1', serviceType: 'Unknown' },
+      { enable: '1', serviceType: 'Internet', name: 'pppoe', connType: 'PPPoE',
+        MACAddr: '02:00:00:00:00:01', connIPv4Enabled: '1', connStatusV4: 'Connected',
+        connIPv4Address: '198.51.100.2', connIPv4SubnetMask: '255.255.255.255',
+        connIPv4Gateway: '198.51.100.1', connIPv4DnsServer: '203.0.113.1, 203.0.113.2',
+        X_TP_Uptime: '234567', PPPUserName: 'private', PPPPassword: 'private' },
+    ],
+  };
+  const api = { list: oid => records[oid], get: () => ({ enable: '0' }) };
+  const { pools: [pool] } = await routes['/api/dhcp'](api);
+  assert.equal(pool.primaryDns, '192.0.2.53');
+  assert.equal(pool.secondaryDns, null);
+  assert.deepEqual((await routes['/api/wifi/networks'](api)).networks, [
+    { band: '2.4GHz', primary: { ssid: 'Home', enabled: true }, guest: { ssid: 'Guest', enabled: false } },
+    { band: '5GHz', primary: { ssid: 'Home 5', enabled: false }, guest: { ssid: 'Guest 5', enabled: true } },
+  ]);
+  assert.deepEqual((await routes['/api/wan/status'](api)).connections, [{
+    name: 'pppoe', mac: '02:00:00:00:00:01', ip: '198.51.100.2', subnetMask: '255.255.255.255',
+    gateway: '198.51.100.1', primaryDns: '203.0.113.1', secondaryDns: '203.0.113.2',
+    connectionType: 'PPPoE', status: 'Connected', uptimeSeconds: '234567',
+  }]);
+});

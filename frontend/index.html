@@ -30,11 +30,23 @@
     <button id="logout" title="Sign out"><i data-icon="exit"></i><span>Sign out</span></button>
   </div></header>
   <main class="wrap">
-    <div class="title"><div><h1 id="heading">Network devices</h1><p id="updated" aria-live="polite">Connecting to router...</p></div>
+    <div class="title"><div>
+      <div class="heading-row">
+        <h1 id="heading">Network devices</h1>
+        <dl id="heading-performance" hidden>
+          <div><dt>CPU Load</dt><dd id="cpu-load"></dd></div>
+          <div><dt>Memory Used</dt><dd id="memory-used"></dd></div>
+        </dl>
+      </div>
+      <div class="title-meta">
+        <p id="updated" aria-live="polite">Connecting to router...</p>
+        <p id="uptime" hidden></p>
+      </div>
+    </div>
       <div class="actions">
-        <span id="uptime" hidden></span>
         <label id="master">Blacklist <input type="checkbox" role="switch" id="enabled" disabled></label>
         <button id="refresh" title="Refresh" aria-label="Refresh"><i data-icon="refresh"></i></button>
+        <button id="pause" type="button">Pause updates</button>
       </div>
     </div>
     <div id="notice" role="status" hidden></div>
@@ -62,6 +74,7 @@
   <form id="editform">
     <div class="title"><h2 id="editTitle"></h2><button id="cancel" type="button" aria-label="Cancel"><i data-icon="close"></i></button></div>
     <p id="target"></p>
+    <label id="wifiStatus" hidden><input id="wifiEnabled" type="checkbox"> Network enabled</label>
     <label id="valueLabel" for="value"></label><input id="value" required>
     <p id="help"></p>
     <div id="editError" role="alert"></div>

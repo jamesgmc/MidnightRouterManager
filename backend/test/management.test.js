@@ -5,12 +5,46 @@ const createMonitor = require('../src/monitor');
 const mac = '02:00:00:00:00:01';
 const name = 'Example';
 
+test('Wi-Fi configuration targets the selected band and preserves unrelated settings', async () => {
+  const configure = require('../src/management')['/api/wifi/configure'];
+  const rows = [
+    { band: '2.4GHz', stack: 'one', primaryEnable: '1', primaryModeEnabled: 'WPA2-Personal' },
+    { band: '5GHz', stack: 'two', primaryEnable: '1', guestEnable: '0', guestModeEnabled: 'None' },
+  ];
+  const writes = [];
+  let smartConnect = '0';
+  const api = {
+    get: () => ({ enable: smartConnect }),
+    list: () => rows,
+    set: (oid, fields) => {
+      assert.equal(oid, 'DEV2_ADT_WIFI_COMMON');
+      writes.push(fields);
+      Object.assign(rows.find(row => row.stack === fields.stack), fields);
+    },
+  };
+  await configure(api, { band: '2.4GHz', network: 'primary', enabled: false });
+  assert.deepEqual(writes.pop(), { stack: 'one', primaryEnable: 0 });
+  await configure(api, { band: '2.4GHz', network: 'primary', password: 'new-main-key' });
+  assert.deepEqual(writes.pop(), { stack: 'one', primaryPSK: 'new-main-key' });
+  await configure(api, { band: '5GHz', network: 'guest', enabled: true, password: 'new-guest-key' });
+  assert.deepEqual(writes.pop(), {
+    stack: 'two', guestEnable: 1, guestModeEnabled: 'WPA2-Personal',
+    guestWPAWPA2EncryptionMode: 'AES', guestPSK: 'new-guest-key',
+  });
+  await assert.rejects(configure(api, { band: '5GHz', network: 'guest', password: 'invalid\n' }), /printable ASCII/);
+  smartConnect = '1';
+  await assert.rejects(configure(api, { band: '5GHz', network: 'guest', enabled: false }), /Smart Connect/);
+  assert.deepEqual(writes, []);
+});
+
 async function setup(t, token) {
   const calls = [];
   const rows = {
     DEV2_DHCPV4_SERVER_POOL: [{ stack: 'pool', X_TP_MainPool: '1', IPRouters: '192.168.1.1', subnetMask: '255.255.255.0' }],
     DEV2_DHCPV4_POOL_STATICADDR: [],
     DEV2_HOST_ENTRY: [{ stack: 'host', physAddress: mac, hostName: 'Laptop' }],
+    DEV2_WIFI_APDEV_ASSOCDEV: [],
+    DEV2_WIFI_APDEV_ETHASSOCDEV: [],
     DEV2_FW_CHAIN: [{ stack: 'chain', name: 'ACCESSCTL_BLACK' }],
     DEV2_PC_PROFILE: [],
   };
@@ -19,7 +53,11 @@ async function setup(t, token) {
     get: () => ({ X_TP_ACLMode: '1', index: '31' }),
     children: () => [],
     add: (oid, data) => { calls.push(['add', oid, data]); return { stack: 'created' }; },
-    set: (oid, data) => calls.push(['set', oid, data]),
+    set: (oid, data) => {
+      calls.push(['set', oid, data]);
+      const row = rows[oid]?.find(row => row.stack === data.stack);
+      if (row) Object.assign(row, data);
+    },
     remove: (oid, stack) => calls.push(['remove', oid, stack]),
     save: () => calls.push(['save']),
   };
@@ -99,6 +137,22 @@ test('DHCP and hostname changes use router-resolved identifiers', async t => {
   assert.deepEqual(calls.pop(), ['remove', 'DEV2_DHCPV4_POOL_STATICADDR', 'reservation']);
   assert.equal(await post('hosts/rename', { mac, hostname: 'Desk' }), 200);
   assert.deepEqual(calls.pop(), ['set', 'DEV2_HOST_ENTRY', { stack: 'host', hostName: 'Desk' }]);
+});
+
+test('connected clients rename through their active association and require router readback', async t => {
+  const { post, calls, rows, api } = await setup(t, 'secret');
+  for (const oid of ['DEV2_WIFI_APDEV_ASSOCDEV', 'DEV2_WIFI_APDEV_ETHASSOCDEV']) {
+    rows[oid] = [
+      { stack: 'old', MACAddress: mac, active: '0', X_TP_HostName: 'Laptop' },
+      { stack: 'current', MACAddress: mac, active: '1', X_TP_HostName: 'Laptop' },
+    ];
+    assert.equal(await post('hosts/rename', { mac, hostname: 'Desk' }), 200);
+    assert.deepEqual(calls.pop(), ['set', oid, { stack: 'current', X_TP_HostName: 'Desk' }]);
+    rows[oid][1].active = '0';
+  }
+  api.set = (oid, data) => calls.push(['set', oid, data]);
+  assert.equal(await post('hosts/rename', { mac, hostname: 'Ignored' }), 502);
+  assert.deepEqual(calls, [['set', 'DEV2_HOST_ENTRY', { stack: 'host', hostName: 'Ignored' }]]);
 });
 
 test('blacklist updates are independent of enforcement and do not retry errors', async t => {
