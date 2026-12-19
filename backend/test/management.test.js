@@ -136,7 +136,7 @@ test('DHCP and hostname changes use router-resolved identifiers', async t => {
   assert.equal(await post('dhcp/remove', { mac }), 200);
   assert.deepEqual(calls.pop(), ['remove', 'DEV2_DHCPV4_POOL_STATICADDR', 'reservation']);
   assert.equal(await post('hosts/rename', { mac, hostname: 'Desk' }), 200);
-  assert.deepEqual(calls.pop(), ['set', 'DEV2_HOST_ENTRY', { stack: 'host', hostName: 'Desk' }]);
+  assert.deepEqual(calls.pop(), ['set', 'DEV2_HOST_ENTRY', { stack: 'host', physAddress: mac, hostName: 'Desk' }]);
 });
 
 test('connected clients rename through their active association and require router readback', async t => {
@@ -152,7 +152,7 @@ test('connected clients rename through their active association and require rout
   }
   api.set = (oid, data) => calls.push(['set', oid, data]);
   assert.equal(await post('hosts/rename', { mac, hostname: 'Ignored' }), 502);
-  assert.deepEqual(calls, [['set', 'DEV2_HOST_ENTRY', { stack: 'host', hostName: 'Ignored' }]]);
+  assert.deepEqual(calls, [['set', 'DEV2_HOST_ENTRY', { stack: 'host', physAddress: mac, hostName: 'Ignored' }]]);
 });
 
 test('blacklist updates are independent of enforcement and do not retry errors', async t => {
@@ -168,6 +168,49 @@ test('blacklist updates are independent of enforcement and do not retry errors',
   api.set = () => { calls.push('attempt'); throw new Error('failure'); };
   assert.equal(await post('blacklist/enabled', { enabled: false }), 502);
   assert.deepEqual(calls, ['attempt']);
+});
+
+test('internet hours require explicit global enable and create an unfiltered device profile', async t => {
+  const { post, calls, api } = await setup(t, 'secret');
+  api.get = () => ({ enable: '0' });
+  const hours = { mac, profile: null, weekday: [480, 1320], weekend: [540, 1380] };
+  const save = body => post('parental/hours', body);
+  assert.equal(await save(hours), 400);
+  hours.enableControls = true;
+  for (const weekday of [[480, 480], [1320, 480], [0, 1440], [-1, 480], [1.1, 480], undefined]) {
+    assert.equal(await save({ ...hours, weekday }), 400);
+  }
+  assert.deepEqual(calls, []);
+  assert.equal(await save(hours), 200);
+  assert.equal(calls[0][2].filterLevel, 3);
+  assert.equal(calls[1][2].adultContentEnable, 0);
+  assert.deepEqual(calls.slice(2, 4).map(([, oid, row]) =>
+    [oid, row.bedTimeEnable, row.bedTimeBegin, row.bedTimeEnd, row.timeLimitEnable]), [
+    ['DEV2_PC_WEEKDAY', 1, 1320, 480, 0], ['DEV2_PC_WEEKEND', 1, 1380, 540, 0],
+  ]);
+  assert.equal(calls[4][2].deviceMac, mac);
+  assert.deepEqual(calls.slice(5), [['set', 'DEV2_X_TP_PARENTCONTROL', { enable: 1 }], ['save']]);
+});
+
+test('internet hours protect shared profiles and retain existing daily limits when cleared', async t => {
+  const { post, calls, rows, api } = await setup(t, 'secret');
+  rows.DEV2_PC_PROFILE.push({ name, stack: 'one' });
+  api.get = () => ({ enable: '1', index: '42', timeLimitEnable: '1', timeLimit: '90' });
+  const devices = [{ deviceMac: mac }, { deviceMac: '02:00:00:00:00:02' }];
+  api.children = () => devices;
+  const hours = { mac, profile: name, weekday: null, weekend: null };
+  assert.equal(await post('parental/hours', hours), 400);
+  devices.pop();
+  assert.equal(await post('parental/hours', { ...hours, profile: null }), 400);
+  assert.deepEqual(calls, []);
+  assert.equal(await post('parental/hours', hours), 200);
+  assert.equal(calls.length, 3);
+  for (const [, , row] of calls.slice(0, 2)) {
+    assert.equal(row.bedTimeEnable, 0);
+    assert.equal(row.timeLimit, 90);
+    assert.equal(row.timeLimitEnable, 1);
+    assert.equal(row.index, '42');
+  }
 });
 
 test('parental profile creation, association, pause, scheduling and removal', async t => {

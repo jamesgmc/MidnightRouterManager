@@ -120,6 +120,17 @@ footer{padding:14px 22px;font-size:12px}
 dialog{padding:28px;color:inherit}
 dialog::backdrop{background:#030814bc;backdrop-filter:blur(4px)}
 dialog p{font-size:14px;margin-top:10px}
+#hoursSettings{border:0;padding:0;margin:0;min-width:0}
+#hoursSettings label{margin:16px 0 6px}
+#hoursSettings input[type=checkbox]{margin-right:5px}
+.times{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#hoursSettings .times label{margin:0;color:var(--muted);font-size:13px}
+.times input{display:block;width:100%;margin-top:5px;background:#091424;border:1px solid #344860;border-radius:9px;padding:9px 6px;color:var(--text);font-size:15px}
+#hoursSettings button{width:100%;margin-top:20px}
+td .hours{color:#bccadd;background:#1b293c;border:1px solid #354760;border-radius:16px;padding:3px 10px;min-width:76px;font-size:13px}
+td .hours.on{color:var(--mint);background:#123638;border-color:#28635e}
+td .hours:hover{border-color:var(--mint)}
+td .hours svg{color:inherit}
 .buttons{margin-top:25px;justify-content:space-between}
 #save{margin-left:auto}
 #dynamic{color:#a7d1ff}
@@ -172,6 +183,9 @@ dialog p{font-size:14px;margin-top:10px}
  td:nth-child(6){grid-area:3/2;font-size:13px}
  td:nth-child(6):before{content:"Usage ";color:var(--muted)}
  td:nth-child(7){grid-area:4/2}
+ td:nth-child(8){grid-area:4/1}
+ td .hours:before{content:"Hours"}
+ td .hours svg{display:none}
  td:nth-child(7):before{content:"Block ";margin-right:6px;color:var(--muted)}
  td .ip{flex-direction:row;gap:7px;align-items:center}
  td.empty{grid-column:1/-1;text-align:center}

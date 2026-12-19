@@ -131,7 +131,9 @@ module.exports = {
     const matchesDevice = row => row[macField]?.toUpperCase() === target;
     const row = client?.row ?? unique(await api.list(oid), matchesDevice);
     if (row[field] === hostName) return;
-    await api.set(oid, { stack: row.stack, [field]: hostName });
+    // The router accepts host entries without physAddress but ignores the rename.
+    const identity = client ? {} : { physAddress: row.physAddress };
+    await api.set(oid, { stack: row.stack, ...identity, [field]: hostName });
     const updated = (await api.list(oid)).find(record => record.stack === row.stack && matchesDevice(record));
     if (updated?.[field] !== hostName) throw new Error('Router did not retain the hostname');
   },

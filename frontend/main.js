@@ -10,6 +10,7 @@ const paths = {
   refresh:'M20 4v6h-6 M4 20v-6h6 M20 10A8.4 8.4 0 0 0 4 9 M4 14a8.4 8.4 0 0 0 16 1',
   search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6',
   edit:'M4 16 17 3l4 4L8 20l-5 1z M14 6l4 4',
+  clock:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 6v6l4 2',
   wifi:'M2 8Q12 0 22 8M5 12q7-6 14 0M8 16q4-4 8 0M12 20h.1',
   ethernet:'M3 5h18v14H3z M7 19v-5h10v5M8 5v4m4-4v4m4-4v4',
   globe:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2Q3 12 12 22Q21 12 12 2',
@@ -81,6 +82,56 @@ function duration(seconds) {
     (hours ? hours%24+'h ' : '') + minutes%60+'m';
 }
 
+let hoursRequest, hoursCheckedAt=0, hoursIndex;
+
+function showHoursStatus() {
+  for (const button of document.querySelectorAll('#rows .hours')) {
+    const d=data.devices[button.closest('tr').dataset.id];
+    const matches=hoursIndex?.byMac.get(d.mac.toUpperCase()) || [];
+    const scheduled=matches.some(p=>p.weekday.bedtime || p.weekend.bedtime);
+    const status=hoursIndex===undefined?'Checking…':hoursIndex===null?'Unknown':
+      !scheduled?'Off':hoursIndex.enabled?'On':'Inactive';
+    button.querySelector('span').textContent=status;
+    button.classList.toggle('on',status==='On');
+    button.title=status==='Inactive'?'Schedule saved. Router parental controls are off.':
+      status==='Unknown'?'Could not read schedules. Click to retry.':'Edit internet hours';
+    button.setAttribute('aria-label','Internet hours for '+(d.hostname || d.mac)+', '+status);
+  }
+}
+
+function resetHours() {
+  hoursRequest=hoursIndex=undefined;
+  hoursCheckedAt=0;
+}
+
+function loadHours(retry=false) {
+  if (hoursRequest) return hoursRequest;
+  if (Date.now()-hoursCheckedAt<300000 && (hoursIndex || !retry)) return Promise.resolve(hoursIndex);
+  const pending=request('/api/parental').then(({enabled,profiles})=>{
+    const byMac=new Map();
+    for (const profile of profiles) {
+      for (const item of profile.devices) {
+        const key=item.mac?.toUpperCase();
+        if (!byMac.has(key)) byMac.set(key,[]);
+        byMac.get(key).push(profile);
+      }
+    }
+    const index={enabled,byMac};
+    if (hoursRequest===pending) hoursIndex=index;
+    return index;
+  }).catch(error=>{
+    if (hoursRequest===pending) hoursIndex=null;
+    throw error;
+  }).finally(()=>{
+    if (hoursRequest!==pending) return;
+    hoursRequest=undefined;
+    hoursCheckedAt=Date.now();
+    showHoursStatus();
+  });
+  hoursRequest=pending;
+  return pending;
+}
+
 function render() {
   if (!data) return;
   const {devices,blackListEnabled,wanUp} = data;
@@ -126,8 +177,10 @@ function render() {
         : icon('ethernet')+esc(link||'Other')}</td>
       <td>${bytes(usage(d))}${d.port ? '<small>'+scope+'</small>' : ''}</td>
       <td><input type="checkbox" aria-label="Block ${name}" title="${blackListEnabled?'Block device':'Edit list. Enforcement is off.'}" ${d.isBlackListed?'checked':''} ${locked?'disabled':''}></td>
+      <td><button class="hours" data-edit="hours" ${locked?'disabled':''}>${icon('clock')}<span></span></button></td>
     </tr>`;
-  }).join('') || '<tr><td class="empty" colspan="7">No matching devices</td></tr>';
+  }).join('') || '<tr><td class="empty" colspan="8">No matching devices</td></tr>';
+  showHoursStatus();
 }
 
 let wifiNetworks = [];
@@ -214,6 +267,8 @@ async function refresh() {
       data=result;
       renderPerformance(result);
       render();
+      // Schedule reads can be slow. Show the device table before starting them.
+      if (!paused && !switchingUpdates) loadHours().catch(()=>{});
     } else await info(id);
     if (id===revision && !paused && !switchingUpdates) $('updated').textContent='Updated '+new Date().toLocaleTimeString()+' \u00b7 Refreshes every 30s';
   } catch (e) {
@@ -226,7 +281,7 @@ async function refresh() {
   }
 }
 
-async function change(path,body,message) {
+async function change(path,body,message,dialog=$('editor')) {
   if (busy || paused || switchingUpdates) return;
   busy=true;
   updateWifiControls();
@@ -236,12 +291,13 @@ async function change(path,body,message) {
   for (const input of document.querySelectorAll('#rows input,dialog button')) input.disabled=true;
   try {
     await request('/api/'+path,body);
-    $('editor').close();
+    dialog.close();
     notice(message);
   } catch (e) {
-    if ($('editor').open) $('editError').textContent=e.message;
+    if (dialog.open) dialog.querySelector('[role=alert]').textContent=e.message;
     else notice(e.message,true);
   } finally {
+    if (path==='parental/hours') resetHours();
     busy=false;
     updateWifiControls();
     $('pause').disabled=switchingUpdates;
@@ -251,6 +307,100 @@ async function change(path,body,message) {
   }
 }
 
+const periods=['weekday','weekend'];
+const timeString=minutes=>[Math.floor(minutes/60),minutes%60].map(n=>String(n).padStart(2,'0')).join(':');
+let hoursEdit;
+$('closeHours').onclick=()=>$('hours').close();
+$('hours').oncancel=event=>{ if (busy) event.preventDefault(); };
+$('hours').onclose=()=>{ hoursEdit=null; };
+
+function updateHours() {
+  const on=$('hoursEnabled').checked;
+  $('hoursError').textContent='';
+  $('hoursRanges').hidden=!on;
+  $('hoursOff').hidden=on;
+  $('hoursOff').textContent=hoursEdit.scheduled
+    ? 'Save to remove both schedules for this device.'
+    : 'Off. This device has no internet hours set.';
+  $('saveHours').textContent=on?'Save hours':hoursEdit.scheduled?'Remove hours':'Done';
+  for (const key of periods) {
+    $(key+'From').disabled=$(key+'Until').disabled=!on || !$(key).checked;
+  }
+  $('controlsPrompt').hidden=hoursEdit.enabled || !on || !periods.some(key=>$(key).checked);
+  $('enableControls').required=!$('controlsPrompt').hidden;
+}
+
+async function openHours(d) {
+  const state=hoursEdit={mac:d.mac};
+  $('hoursTarget').textContent=[d.hostname,d.mac].filter(Boolean).join(' / ');
+  $('hoursStatus').textContent='Reading parental controls…';
+  $('hoursError').textContent='';
+  $('hoursSettings').hidden=true;
+  $('enableControls').checked=false;
+  $('hours').showModal();
+  try {
+    const index=await loadHours(true);
+    if (state!==hoursEdit) return;
+    const matches=index.byMac.get(d.mac.toUpperCase()) || [];
+    const profile=matches[0];
+    if (matches.length>1 || profile?.devices.length>1) {
+      $('hoursStatus').textContent='This device shares a profile or belongs to multiple profiles. Manage it in the router’s parental controls.';
+      return;
+    }
+    state.enabled=index.enabled;
+    state.profile=profile?.name ?? null;
+    state.scheduled=periods.some(key=>Boolean(profile?.[key].bedtime));
+    $('hoursEnabled').checked=state.scheduled;
+    const notes=profile ? ['Profile: '+profile.name] : [];
+    if (profile?.paused) notes.push('This profile is paused.');
+    if (profile && periods.some(key=>profile[key].limitMinutes)) notes.push('Daily limits still apply.');
+    if (d.isBlackListed && data.blackListEnabled) notes.push('This device is also blacklisted.');
+    $('hoursStatus').textContent=notes.join(' ');
+    $('periods').innerHTML=periods.map(key=>{
+      const bedtime=profile?.[key].bedtime;
+      const [until,from]=bedtime || [1320,480];
+      return `<label><input type="checkbox" id="${key}" ${!state.scheduled || bedtime?'checked':''}>${key==='weekday'?'Weekdays':'Weekends'}</label>
+        <div class="times">
+          <label>Allow from<input required type="time" id="${key}From" value="${timeString(from)}"></label>
+          <label>Allow until<input required type="time" id="${key}Until" value="${timeString(until)}"></label>
+        </div>`;
+    }).join('');
+    updateHours();
+    $('hoursSettings').hidden=false;
+  } catch(e) {
+    if (state===hoursEdit) $('hoursStatus').textContent='Could not read parental controls. '+e.message;
+  }
+}
+$('hoursEnabled').onchange=$('periods').onchange=updateHours;
+$('hoursForm').onsubmit=async event=>{
+  event.preventDefault();
+  if (busy || $('hoursSettings').hidden) return;
+  const {mac,profile,scheduled}=hoursEdit;
+  const on=$('hoursEnabled').checked;
+  if (!on && !scheduled) return $('hours').close();
+  if (on && !periods.some(key=>$(key).checked)) {
+    $('hoursError').textContent='Select weekdays or weekends, or turn off internet hours.';
+    return;
+  }
+  const body={mac,profile,enableControls:!$('controlsPrompt').hidden && $('enableControls').checked};
+  for (const key of periods) {
+    const from=$(key+'From').valueAsNumber/60000;
+    const until=$(key+'Until').valueAsNumber/60000;
+    if (on && $(key).checked && !(from<until)) {
+      $('hoursError').textContent='Choose a start time before the end time on the same day.';
+      return;
+    }
+    body[key]=on && $(key).checked?[from,until]:null;
+  }
+  $('hoursError').textContent='';
+  $('hoursSettings').disabled=true;
+  try {
+    await change('parental/hours',body,on?'Internet hours saved.':'Internet hours removed.',$('hours'));
+  } finally {
+    $('hoursSettings').disabled=false;
+  }
+};
+
 function assignmentAddress(d) {
   return d.reservation?.enabled ? d.reservation.ip : d.ip || d.reservation?.ip;
 }
@@ -259,6 +409,7 @@ $('rows').onclick = event => {
   const button=event.target.closest('[data-edit]');
   if (busy || paused || switchingUpdates || !button) return;
   const d=data.devices[button.closest('tr').dataset.id];
+  if (button.dataset.edit==='hours') return openHours(d);
   const rename=button.dataset.edit==='hostname';
   edit={d,rename};
   $('wifiStatus').hidden=true;
@@ -351,7 +502,10 @@ for(const key of ['info','devices']) $(key).onclick=()=>{
   $('details').hidden=key==='devices';
   refresh();
 };
-$('refresh').onclick=refresh;
+$('refresh').onclick=()=>{
+  hoursCheckedAt=0;
+  refresh();
+};
 $('pause').onclick=async()=>{
   const wasPaused=paused;
   switchingUpdates=true;
@@ -366,7 +520,10 @@ $('pause').onclick=async()=>{
   } finally {
     switchingUpdates=false;
     updatePause(next);
-    if (!next) refresh();
+    if (!next) {
+      resetHours();
+      refresh();
+    }
   }
 };
 
@@ -409,5 +566,5 @@ request('/auth/session').then(s=>{
   if (s.warning) notice(s.warning,true);
 }).catch(e=>$('error').textContent=e.message);
 setInterval(()=>{
-  if (!$('manager').hidden && !document.hidden && !$('editor').open && !busy && !loading) refresh();
+  if (!$('manager').hidden && !document.hidden && !document.querySelector('dialog[open]') && !busy && !loading) refresh();
 },30000);

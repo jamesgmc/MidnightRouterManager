@@ -64,6 +64,20 @@ On macOS or Linux, put it in the app's data directory under
   configured manually on the device itself must be changed there.
 - Check **Block** to add a MAC rule. The **Blacklist** switch controls
   enforcement for the entire list. Avoid blocking the device you are using.
+- Internet hours are off by default. The **Internet hours** column shows
+  **On** or **Off** for each device. **Inactive** means the schedule is saved
+  but router parental controls are off. **Unknown** means the router could
+  not be read. Select the status to edit or retry. Schedule information
+  loads after the table and is reused for five minutes. Select **Refresh**
+  to check sooner. To set a schedule, check
+  **Limit internet hours for this device** to set weekdays and weekends in
+  router local time. For 8 am to 10 pm, the router blocks internet access
+  from 10 pm until 8 am. Wi-Fi stays connected and you can close the app.
+  Uncheck either period to clear its schedule, or turn off internet hours
+  and select **Remove hours** to clear both. Saving keeps existing limits,
+  filters and pause settings. A device without a profile gets a dedicated
+  unfiltered profile. Manage shared profiles in the router interface.
+  Enabling parental controls activates rules across all profiles.
 - Search by hostname, IP or MAC. The table refreshes every 30 seconds.
   Router uptime appears beside the blacklist switch. The duration under
   Online is the time since the device connected, when reported by the router.
@@ -152,6 +166,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3020/api/hosts/rename `
 | `/api/blacklist/device` | `{"mac":"02:00:00:00:00:01","blocked":true,"name":"Desk"}` |
 | `/api/blacklist/enabled` | `{"enabled":true}` |
 | `/api/parental/create` | `{"name":"Example","level":"teen"}` |
+| `/api/parental/hours` | `{"mac":"02:00:00:00:00:01","profile":null,"weekday":[480,1320],"weekend":[480,1320],"enableControls":false}` |
 | `/api/parental/device` | `{"name":"Example","mac":"02:00:00:00:00:01","assigned":true}` |
 | `/api/parental/pause` | `{"name":"Example","paused":true}` |
 | `/api/parental/schedule` | `{"name":"Example","period":"weekday","limitMinutes":120,"bedtime":[1320,360]}` |
@@ -161,6 +176,11 @@ Reservation requests create or update by MAC and default to enabled.
 Use false to unblock, unassign or resume. Blacklist enforcement applies to
 all stored rules. Check the list first to avoid blocking your own access.
 An active allowlist prevents changing modes here.
+
+For `hours`, pass the current profile name or null for an unassigned device.
+Each period accepts an allowed range in minutes after midnight on the same
+day or null to clear it. Set `enableControls` to true to allow enabling
+parental controls if currently off.
 
 Profile levels are `child`, `preteen`, `teen` and `adult`. Schedules replace
 the time settings for `weekday` or `weekend`. Bedtime uses minutes from

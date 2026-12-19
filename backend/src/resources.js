@@ -14,6 +14,7 @@ function dnsPair(value) {
 
 async function withCounters(api, object, stats, fields) {
   const rows = await api.list(object);
+  if (!rows.length) return [];
   const counters = new Map((await api.list(stats)).map(row => [row.stack, row]));
   return rows.map(row => {
     const match = counters.get(row.stack);
@@ -127,10 +128,16 @@ async function attachConnectionTimes(api, devices, wired, clients, associations)
   for (const row of associations) apply(row, 'Wi-Fi');
 }
 
+async function readReservations(api) {
+  return (await api.list('DEV2_DHCPV4_POOL_STATICADDR')).map(row => ({
+    mac: row.chaddr, ip: row.yiaddr, enabled: Number(row.enable) === 1,
+  }));
+}
+
 async function dashboard(api) {
   const access = await blacklist(api);
   const { hosts: rows } = await hosts(api, access);
-  const { reservations } = await module.exports['/api/dhcp'](api);
+  const reservations = await readReservations(api);
   const { clients } = await wifiClients(api);
   const wired = await api.list(wiredClients);
   const { associations } = await module.exports['/api/wifi/associations'](api);
@@ -286,8 +293,6 @@ module.exports = {
       ...pick(row, ['status', 'minAddress', 'maxAddress', 'subnetMask', 'IPRouters', 'leaseTime']),
       ...dnsPair(row.DNSServers),
     })),
-    reservations: (await api.list('DEV2_DHCPV4_POOL_STATICADDR')).map(row => ({
-      mac: row.chaddr, ip: row.yiaddr, enabled: Number(row.enable) === 1,
-    })),
+    reservations: await readReservations(api),
   }),
 };

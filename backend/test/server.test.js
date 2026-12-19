@@ -51,7 +51,7 @@ test('browser session protects reads and writes, expires on logout, and rejects 
   const body = { mac: '02:01:02:03:04:05', hostname: 'Media' };
   assert.equal((await post('/api/hosts/rename', body, { ...headers, origin: 'https://other.test' })).status, 403);
   assert.equal((await post('/api/hosts/rename', body, headers)).status, 200);
-  assert.deepEqual(writes, [{ oid: 'DEV2_HOST_ENTRY', fields: { stack: '1', hostName: 'Media' } }]);
+  assert.deepEqual(writes, [{ oid: 'DEV2_HOST_ENTRY', fields: { stack: '1', physAddress: '02:01:02:03:04:05', hostName: 'Media' } }]);
   await post('/auth/logout', {}, headers);
   assert.equal(closed, 1);
   assert.equal((await read()).status, 401);
@@ -116,6 +116,22 @@ test('pausing drains browser requests, releases the router login and survives a 
   assert.equal((await (await request('/auth/resume', 'POST')).json()).paused, false);
   assert.equal((await request('/api/device')).status, 200);
   assert.equal(signedIn, true);
+});
+
+test('dashboard router reads do not scale with host count or fetch schedules and unused tables', async () => {
+  async function queries(count) {
+    const calls = [];
+    const hosts = Array.from({ length: count }, (_, i) => ({ physAddress: String(i), active: '1' }));
+    const result = await resources['/api/dashboard']({
+      get(oid) { calls.push(oid); return {}; },
+      list(oid) { calls.push(oid); return oid === 'DEV2_HOST_ENTRY' ? hosts : []; },
+    });
+    assert.equal(result.devices.length, count);
+    return calls;
+  }
+  const calls = await queries(100);
+  assert.deepEqual(calls, await queries(1));
+  assert.ok(!calls.some(oid => /PARENTCONTROL|DEV2_PC_|DHCPV4_SERVER_POOL|_STATS$/.test(oid)));
 });
 
 test('dashboard joins by MAC, keeps offline reservations and distinguishes missing counters from zero', async () => {
