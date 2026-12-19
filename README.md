@@ -91,6 +91,43 @@ On macOS or Linux, put it in the app's data directory under
 - Open **Router info** for firmware, uptime, radio channels, port status,
   WAN counters and DHCP details.
 
+## Docker on a NAS
+
+The **Test and publish container** workflow publishes
+`ghcr.io/jamesgmc/midnightroutermanager` after tests and a dashboard
+check pass on pushes to `main`. You can also run it manually on `main`
+from GitHub Actions. It uses GitHub's built-in token. Each build provides
+`latest` and `sha-<full commit SHA>` tags for Linux AMD64 and ARM64.
+
+1. Wait for the first publish job to finish. If the package is private,
+   run `docker login ghcr.io -u YOUR_GITHUB_USERNAME` on the NAS as the
+   user running Compose. At the password prompt, enter a GitHub classic
+   personal access token with `read:packages` and access to the package.
+   For a NAS container UI, use its registry settings instead.
+2. Copy [docker-compose.nas.yml](docker-compose.nas.yml) to a new NAS
+   project folder as `compose.yaml`. No source checkout is needed.
+   If your router address differs, set `ROUTER_URI=http://192.168.1.1`
+   in a sibling `.env` file using your router's address.
+3. Run `docker compose up -d` in that folder or deploy the project in
+   the NAS container UI. The container restarts after a NAS reboot.
+4. For browser access, point the NAS's built-in HTTPS reverse proxy to
+   `http://127.0.0.1:3020` and preserve the original Host header including
+   any nonstandard port. Open the HTTPS address and sign in. Alternatively,
+   run `ssh -N -L 3020:127.0.0.1:3020 user@NAS_IP` on your computer and
+   open `http://127.0.0.1:3020` while the tunnel is running.
+
+The default binding keeps the router password off plain HTTP on the LAN
+between your browser and the NAS. Keep the dashboard private. Set `HOST_PORT`
+to change the NAS port or `BIND_IP` to select a specific NAS interface.
+The NAS must be able to reach the router. Enter the router password in the
+dashboard. No credentials or persistent volumes are required in Compose.
+
+To update, run `docker compose pull` followed by `docker compose up -d`.
+To pin or roll back a build, set `IMAGE_TAG=sha-<full commit SHA>` in
+`.env` before running those commands. Sign in again after an update.
+
+## Docker for local development
+
 For Docker, run `docker compose up --build`. Compose publishes port 3020
 on loopback. The standalone service also defaults to loopback and accepts
 `HOST` and `PORT` overrides. Keep the service on loopback. The sign-in

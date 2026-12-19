@@ -1,0 +1,10 @@
+services:
+  api:
+    image: ghcr.io/jamesgmc/midnightroutermanager:latest
+    restart: unless-stopped
+    ports:
+      - "3020:3020"
+    environment:
+      ROUTER_URI: "http://192.168.1.1"
+      ROUTER_PASSWORD: "PASSWORD"
+      API_WRITE_TOKEN: "RANDOM_TOKEN"
