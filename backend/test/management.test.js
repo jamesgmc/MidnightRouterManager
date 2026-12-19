@@ -32,6 +32,15 @@ test('Wi-Fi configuration targets the selected band and preserves unrelated sett
     guestWPAWPA2EncryptionMode: 'AES', guestPSK: 'new-guest-key',
   });
   await assert.rejects(configure(api, { band: '5GHz', network: 'guest', password: 'invalid\n' }), /printable ASCII/);
+  const guest = { band: '5GHz', network: 'guest', ssid: 'é'.repeat(16) };
+  await configure(api, guest);
+  assert.deepEqual(writes.pop(), { stack: 'two', guestSSID: guest.ssid });
+  await configure(api, guest);
+  for (const ssid of [' ', 'bad\nname', guest.ssid + 'a', 123]) {
+    await assert.rejects(configure(api, { ...guest, ssid }), /network name/);
+  }
+  await assert.rejects(configure(api, { ...guest, network: 'primary' }), /Only guest/);
+  await assert.rejects(configure({ ...api, set() {} }, { ...guest, ssid: 'Visitors' }), /did not retain/);
   smartConnect = '1';
   await assert.rejects(configure(api, { band: '5GHz', network: 'guest', enabled: false }), /Smart Connect/);
   assert.deepEqual(writes, []);

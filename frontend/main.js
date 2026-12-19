@@ -413,6 +413,7 @@ $('rows').onclick = event => {
   const rename=button.dataset.edit==='hostname';
   edit={d,rename};
   $('wifiStatus').hidden=true;
+  $('guestName').hidden=$('ssid').disabled=true;
   $('value').type='text';
   $('value').removeAttribute('autocomplete');
   $('value').required=true;
@@ -438,6 +439,8 @@ $('details').onclick=event=>{
   $('editTitle').textContent=(network==='guest'?'Guest Wi-Fi':'Wi-Fi')+' · '+band;
   $('target').textContent=settings.ssid || '';
   $('wifiStatus').hidden=false;
+  $('guestName').hidden=$('ssid').disabled=network!=='guest';
+  $('ssid').value=settings.ssid || '';
   $('wifiEnabled').checked=settings.enabled;
   $('valueLabel').textContent='New password (optional)';
   $('value').type='password';
@@ -461,8 +464,11 @@ $('editform').onsubmit=event=>{
     const {network,band,settings}=edit;
     const enabled=$('wifiEnabled').checked;
     const password=$('value').value;
-    if (enabled===settings.enabled && !password) return $('editor').close();
+    const ssid=$('ssid').value;
+    const renamed=network==='guest' && ssid!==settings.ssid;
+    if (enabled===settings.enabled && !password && !renamed) return $('editor').close();
     change('wifi/configure',{band,network,
+      ...(renamed && {ssid}),
       ...(enabled!==settings.enabled && {enabled}),...(password && {password}),
     },'Wi-Fi settings saved.');
     return;

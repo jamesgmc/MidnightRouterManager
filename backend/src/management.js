@@ -6,11 +6,16 @@ const reservation = 'DEV2_DHCPV4_POOL_STATICADDR';
 const rule = 'DEV2_FW_CHAIN_RULE';
 const wifi = 'DEV2_ADT_WIFI_COMMON';
 
-async function configureWifi(api, { band, network, enabled, password }) {
+async function configureWifi(api, { band, network, enabled, password, ssid }) {
   check(['2.4GHz', '5GHz'].includes(band), 'Choose the 2.4 GHz or 5 GHz band');
   check(['primary', 'guest'].includes(network), 'Choose the main or guest network');
   const enable = enabled === undefined ? undefined : flag(enabled);
-  check(enable !== undefined || password !== undefined, 'Choose a setting to update');
+  check(enable !== undefined || password !== undefined || ssid !== undefined, 'Choose a setting to update');
+  if (ssid !== undefined) {
+    check(network === 'guest', 'Only guest networks can be renamed.');
+    check(typeof ssid === 'string' && ssid.trim() && Buffer.byteLength(ssid) <= 32 &&
+      !/[\x00-\x1f\x7f]/.test(ssid), 'Enter a nonblank network name of up to 32 UTF-8 bytes without control characters.');
+  }
   if (password !== undefined) {
     check(typeof password === 'string' && password.length >= 8 && password.length <= 63 &&
       !/[^\x20-\x7e]/.test(password),
@@ -23,6 +28,7 @@ async function configureWifi(api, { band, network, enabled, password }) {
   const enableField = network + 'Enable';
   const modeField = network + 'ModeEnabled';
   const fields = { stack: row.stack };
+  if (ssid !== undefined && row.guestSSID !== ssid) fields.guestSSID = ssid;
   if (enable !== undefined && Number(row[enableField]) !== enable) fields[enableField] = enable;
   if (password !== undefined) {
     const mode = row[modeField];
@@ -38,6 +44,7 @@ async function configureWifi(api, { band, network, enabled, password }) {
   await api.set(wifi, fields);
   const updated = unique(await api.list(wifi), match);
   if ((enable !== undefined && Number(updated[enableField]) !== enable) ||
+      (ssid !== undefined && updated.guestSSID !== ssid) ||
       (password !== undefined && updated[network + 'PSK'] !== password) ||
       (fields[modeField] && updated[modeField] !== fields[modeField])) {
     throw new Error('Router did not retain the Wi-Fi settings');

@@ -22,9 +22,9 @@ h2{font-size:21px}
 #signin h1{margin:46px 0 8px;font-size:34px}
 #signin p{max-width:310px;line-height:1.6}
 form label{display:block;font-size:14px;font-weight:550;margin:28px 0 9px}
-.field,#value{display:flex;align-items:center;gap:11px;background:#091424;border:1px solid #344860;border-radius:9px;padding:0 14px;height:49px;color:var(--muted)}
-.field:focus-within,#value:focus{border-color:var(--mint);box-shadow:0 0 0 3px #64e8ce14;outline:none}
-.field input,#value{min-width:0;width:100%;color:var(--text)}
+.field,:is(#value,#ssid){display:flex;align-items:center;gap:11px;background:#091424;border:1px solid #344860;border-radius:9px;padding:0 14px;height:49px;color:var(--muted)}
+.field:focus-within,:is(#value,#ssid):focus{border-color:var(--mint);box-shadow:0 0 0 3px #64e8ce14;outline:none}
+.field input,:is(#value,#ssid){min-width:0;width:100%;color:var(--text)}
 .field input{background:none;border:0;outline:none;height:100%}
 input::placeholder{color:#8395ae}
 .primary{background:var(--mint);color:#042b2c;font-weight:650;border-radius:9px;min-height:45px;padding:0 20px}
@@ -116,6 +116,7 @@ footer{padding:14px 22px;font-size:12px}
 .wifi-edit{margin-top:12px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;color:var(--mint)}
 .wifi-band h3,.router-section h3{font-size:14px;margin:0 0 8px}
 .wifi-band + .wifi-band,.router-section{margin-top:20px}
+#guestName{margin-bottom:14px}
 #wifiStatus:not([hidden]){display:flex;align-items:center;gap:9px;margin:14px 0}
 dialog{padding:28px;color:inherit}
 dialog::backdrop{background:#030814bc;backdrop-filter:blur(4px)}

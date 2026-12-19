@@ -93,6 +93,10 @@
     <div class="title"><h2 id="editTitle"></h2><button id="cancel" type="button" aria-label="Cancel"><i data-icon="close"></i></button></div>
     <p id="target"></p>
     <label id="wifiStatus" hidden><input id="wifiEnabled" type="checkbox"> Network enabled</label>
+    <div id="guestName" hidden>
+      <label for="ssid">Network name (SSID)</label>
+      <input id="ssid" maxlength="32" autocomplete="off" spellcheck="false" disabled required>
+    </div>
     <label id="valueLabel" for="value"></label><input id="value" required>
     <p id="help"></p>
     <div id="editError" role="alert"></div>

@@ -161,6 +161,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3020/api/hosts/rename `
 | Path | Example JSON body |
 | --- | --- |
 | `/api/hosts/rename` | `{"mac":"02:00:00:00:00:01","hostname":"Desk"}` |
+| `/api/wifi/configure` | `{"band":"5GHz","network":"guest","ssid":"Visitors"}` |
 | `/api/dhcp/reserve` | `{"mac":"02:00:00:00:00:01","ip":"192.168.1.30","enabled":true}` |
 | `/api/dhcp/remove` | `{"mac":"02:00:00:00:00:01"}` |
 | `/api/blacklist/device` | `{"mac":"02:00:00:00:00:01","blocked":true,"name":"Desk"}` |
